@@ -1,0 +1,11 @@
+<div id="tracker-chat-result" data-tracker-chat-target="result" tabindex="-1" aria-live="polite" class="scroll-mt-6 focus:outline-none">
+  <% if @chat_error %>
+    <section role="alert" class="mt-7 rounded-2xl border border-amber-300 bg-amber-50 px-6 py-5 text-amber-950 shadow-sm">
+      <h2 class="text-lg font-bold">Report unavailable</h2>
+      <p class="mt-2 text-base leading-6"><%= @chat_error %></p>
+    </section>
+  <% end %>
+  <% if @report %>
+    <%= render 'report_presentation', presentation: TrackerChat::Presentation.new(report: @report, summary: @summary) %>
+  <% end %>
+</div>

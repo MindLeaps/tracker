@@ -1,7 +1,7 @@
 <section class="mt-6 rounded-lg bg-white p-5 shadow-sm" aria-labelledby="skill-snapshot-title">
   <h2 id="skill-snapshot-title" class="text-lg font-semibold text-purple-900"><%= t(:dashboard_skill_snapshot) %></h2>
   <p class="mt-2 text-sm text-gray-600"><%= t(:dashboard_snapshot_explanation, period: dashboard_date_range(@dashboard.history_period)) %></p>
-  <%= form_with url: dashboard_path, method: :get, class: 'mt-4 flex flex-wrap items-end gap-4' do |form| %>
+  <%= form_with url: overview_dashboard_path, method: :get, class: 'mt-4 flex flex-wrap items-end gap-4' do |form| %>
     <div class="w-full sm:w-auto sm:min-w-48">
       <%= form.label :group_id, t(:group), class: 'block text-sm font-medium text-gray-700' %>
       <%= form.collection_select :group_id, @dashboard.groups, :id, :group_name, { selected: @dashboard.selected_group&.id },

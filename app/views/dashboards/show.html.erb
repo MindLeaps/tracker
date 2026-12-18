@@ -1,58 +1,75 @@
 <% content_for :title, t(:dashboard) %>
+<% content_for :head_content do %>
+  <%= javascript_include_tag 'new_charts', defer: true %>
+<% end %>
 <%= render LayoutComponents::HeaderComponent.new(current_user: current_user, tabs: [{ title: t(:dashboard), href: '' }], buttons: []) %>
 
-<main class="w-full min-w-0 p-4 sm:p-6 lg:p-8">
-  <% if @dashboard.nil? %>
-    <section class="rounded-lg bg-white p-6 shadow-sm sm:p-10">
-      <h1 class="text-2xl font-semibold text-purple-900"><%= t(:dashboard_welcome) %></h1>
-      <p class="mt-3 text-gray-700"><%= t(:dashboard_setup) %></p>
-      <%= link_to t(:dashboard_choose_chapter), profile_path, class: 'normal-button mt-6 inline-block' %>
-    </section>
-  <% else %>
-    <header class="mb-6">
+<main id="dashboard" data-controller="tracker-chat" data-action="pageshow@window->tracker-chat#resetLoading" class="mx-auto w-full max-w-7xl min-w-0 px-4 py-8 sm:px-8 sm:py-10">
+  <%= render 'navigation', active: :chat %>
+
+  <section aria-labelledby="chat-title" class="overflow-hidden rounded-2xl border border-purple-200 bg-white shadow-sm">
+    <header class="border-b border-purple-200 bg-purple-50 px-6 py-7 sm:px-10 sm:py-9">
       <div class="flex flex-wrap items-center justify-between gap-3">
-        <h1 class="text-2xl font-semibold text-purple-900"><%= t(:dashboard_heading, chapter: @chapter.chapter_name) %></h1>
-        <%= link_to t(:dashboard_change_chapter), profile_path, class: 'text-sm text-purple-800 underline' %>
+        <h2 id="chat-title" class="text-3xl font-bold tracking-tight text-purple-950 sm:text-4xl">Ask Tracker</h2>
+        <% if @chat_access && @chat_enabled %>
+          <span class="rounded-full border border-purple-200 bg-white px-4 py-2 text-sm font-semibold text-purple-900"><%= @local_preview ? 'Local preview · no API calls' : 'OpenAI enabled' %></span>
+        <% end %>
       </div>
-      <p class="mt-2 text-gray-700"><%= dashboard_date_range(@dashboard.week) %></p>
+      <p class="mt-3 max-w-3xl text-lg leading-7 text-purple-950">Explore student performance, compare groups, rank assessed students and understand changes over time.</p>
     </header>
-
-    <div class="grid grid-cols-1 gap-6 xl:grid-cols-3">
-      <div class="min-w-0 space-y-6 xl:col-span-2">
-        <section aria-label="<%= t(:dashboard_weekly_activity) %>" class="grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <% @dashboard.activity.each do |metric, (current, _previous)| %>
-            <div class="rounded-xl border border-gray-100 bg-white p-5 shadow-sm">
-              <h2 class="text-sm font-medium text-gray-600"><%= t("dashboard_#{metric}") %></h2>
-              <p class="mt-2 text-4xl font-semibold text-purple-900"><%= current %></p>
-            </div>
-          <% end %>
-        </section>
-
-        <section class="rounded-xl border border-gray-100 bg-white p-5 shadow-sm" aria-labelledby="daily-activity-title">
-          <h2 id="daily-activity-title" class="text-lg font-semibold text-purple-900"><%= t(:dashboard_daily_lessons) %></h2>
-          <% daily = @dashboard.daily_lessons %>
-          <div class="mt-4 hidden h-52" data-dashboard-chart-wrapper>
-            <canvas id="dashboard-daily-lessons" data-dashboard-chart="daily" data-chart-label="<%= t(:dashboard_lessons) %>"
-                    data-chart-values="<%= daily.map { |entry| entry[:count] }.to_json %>"
-                    data-chart-labels="<%= daily.map { |entry| l(entry[:date], format: :short) }.to_json %>"
-                    role="img" aria-label="<%= t(:dashboard_daily_lessons) %>"></canvas>
+    <div class="px-6 py-7 sm:px-10 sm:py-9">
+    <% if @chat_access && @chat_enabled %>
+      <%= form_with url: ask_dashboard_path(anchor: 'tracker-chat-result'), method: :post, data: { turbo: false, action: 'submit->tracker-chat#startReport' } do |form| %>
+        <%= form.label :chat_question, 'Your question', class: 'mb-2 block text-lg font-bold text-gray-900' %>
+        <p id="chat-instructions" class="mb-4 max-w-4xl text-base leading-6 text-gray-600"><%= @local_preview ? 'Try a sample question in local preview.' : 'Write or paste your reporting instructions. You can specify how the results should be grouped and request a summary, table, highlights or a particular chart.' %> Keep student names, personal information and credentials out of your request<%= @local_preview ? '.' : ', as the instructions are sent to OpenAI.' %></p>
+        <%= form.text_area :chat_question, value: @chat_question, rows: 8, required: true, maxlength: TrackerChat::Question::MAX_LENGTH,
+          placeholder: 'For example, compare the average Foundational scores in Rwanda and Mauritania in 2025, rank the five strongest groups, and split the results by gender.',
+          data: { tracker_chat_target: 'question' }, aria: { describedby: 'chat-instructions' },
+          class: 'block min-h-56 w-full resize-y rounded-xl border-2 border-gray-300 bg-white px-5 py-4 text-lg leading-7 text-gray-900 placeholder:text-gray-400 focus:border-purple-700 focus:ring-2 focus:ring-purple-200' %>
+        <div class="mt-5 flex flex-wrap items-end gap-5">
+          <div>
+            <%= form.label :report_subject, 'Default subject (optional)', class: 'mb-2 block text-sm font-semibold text-gray-700' %>
+            <%= form.select :report_subject, options_for_select(@subjects, @subject), { include_blank: 'All subjects / from question' }, class: 'max-w-full rounded-lg border-gray-300 px-4 py-3 text-base' %>
           </div>
-        </section>
+          <div>
+            <%= form.label :report_year, 'Default year (optional)', class: 'mb-2 block text-sm font-semibold text-gray-700' %>
+            <%= form.number_field :report_year, value: @year, min: 2000, max: Date.current.year, placeholder: 'All years', class: 'w-36 rounded-lg border-gray-300 px-4 py-3 text-base' %>
+          </div>
+          <%= form.submit 'Run report', data: { tracker_chat_target: 'submit' }, class: 'min-h-14 w-full cursor-pointer rounded-xl bg-purple-800 px-8 py-4 text-lg font-bold text-white shadow-sm hover:bg-purple-900 disabled:cursor-wait disabled:opacity-60 sm:ml-auto sm:w-auto' %>
+        </div>
+      <% end %>
+      <details class="mt-7 border-t border-gray-200 pt-5" <%= 'open' if @local_preview %>>
+        <summary class="cursor-pointer text-base font-semibold text-purple-900">Sample questions</summary>
+        <div class="mt-4 grid gap-3 md:grid-cols-2">
+          <% TrackerChat::Question::EXAMPLES.each do |example| %>
+            <%= tag.button example, type: 'button', class: 'cursor-pointer rounded-xl border border-purple-200 bg-purple-50 px-4 py-3 text-left text-base leading-6 text-purple-950 hover:border-purple-400 hover:bg-purple-100',
+              data: { action: 'tracker-chat#useExample', tracker_chat_example_param: example } %>
+          <% end %>
+        </div>
+      </details>
+    <% elsif @chat_access %>
+      <p class="text-base text-gray-700">Reporting chat is currently unavailable. An OpenAI API key is required on the Tracker server.</p>
+    <% else %>
+      <p class="mt-3 text-sm text-gray-700">Sign in with a MindLeaps staff Google Workspace account to use reporting chat.</p>
+    <% end %>
+    </div>
+  </section>
+
+  <section hidden data-tracker-chat-target="loading" role="status" aria-live="polite" class="mt-7 rounded-2xl border border-purple-200 bg-white p-6 shadow-sm sm:p-9">
+    <div class="flex items-center gap-3">
+      <span class="size-6 rounded-full border-4 border-purple-200 border-t-purple-800 motion-safe:animate-spin" aria-hidden="true"></span>
+      <h2 class="text-xl font-bold text-purple-950">Generating your report…</h2>
+    </div>
+    <p class="mt-2 text-base text-gray-600">Interpreting your question and calculating the results. This can take a moment.</p>
+    <div aria-hidden="true" class="mt-7 space-y-5 motion-safe:animate-pulse">
+      <div class="h-6 w-2/5 rounded bg-purple-100"></div>
+      <div class="space-y-3"><div class="h-4 w-full rounded bg-gray-200"></div><div class="h-4 w-4/5 rounded bg-gray-200"></div></div>
+      <div class="space-y-4 rounded-xl border border-gray-200 p-5">
+        <% [75, 45, 90, 60].each do |width| %>
+          <div class="flex items-center gap-4"><div class="h-4 w-1/4 rounded bg-gray-200"></div><div class="h-5 rounded bg-purple-100" style="width: <%= width * 0.7 %>%"></div></div>
+        <% end %>
       </div>
-      <%= render 'groups' %>
     </div>
-
-    <div class="mt-8 grid grid-cols-1 items-start gap-6 xl:grid-cols-2">
-      <%= render 'patterns', title: t(:dashboard_closer_look), patterns: @dashboard.declines, empty: t(:dashboard_no_declines), direction: :decline %>
-      <%= render 'patterns', title: t(:dashboard_celebrate), patterns: @dashboard.improvements, empty: t(:dashboard_no_improvements), direction: :improvement %>
-    </div>
-
-    <%= render 'snapshot' %>
-    <script>
-      window.onChartsLoad = function() {
-        displayDashboardCharts && displayDashboardCharts();
-      }
-    </script>
-    <%= javascript_include_tag 'new_charts', onload: 'window.onChartsLoad && window.onChartsLoad()' %>
-  <% end %>
+  </section>
+  <%= render 'report_outcome' %>
 </main>

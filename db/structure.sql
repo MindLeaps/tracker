@@ -1,7 +1,6 @@
 SET statement_timeout = 0;
 SET lock_timeout = 0;
 SET idle_in_transaction_session_timeout = 0;
-SET transaction_timeout = 0;
 SET client_encoding = 'UTF8';
 SET standard_conforming_strings = on;
 SELECT pg_catalog.set_config('search_path', '', false);
@@ -476,20 +475,191 @@ ALTER SEQUENCE public.grades_id_seq OWNED BY public.grades.id;
 
 
 --
+-- Name: groups; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.groups (
+    id integer NOT NULL,
+    created_at timestamp without time zone NOT NULL,
+    updated_at timestamp without time zone NOT NULL,
+    group_name character varying DEFAULT ''::character varying NOT NULL,
+    chapter_id integer,
+    deleted_at timestamp without time zone,
+    mlid character varying(2) NOT NULL,
+    CONSTRAINT uppercase CHECK (((mlid)::text = upper((mlid)::text)))
+);
+
+
+--
+-- Name: lessons; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.lessons (
+    group_id integer NOT NULL,
+    date date NOT NULL,
+    created_at timestamp without time zone NOT NULL,
+    updated_at timestamp without time zone NOT NULL,
+    subject_id integer NOT NULL,
+    deleted_at timestamp without time zone,
+    id uuid DEFAULT public.uuid_generate_v4() NOT NULL
+);
+
+
+--
+-- Name: students; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.students (
+    id integer NOT NULL,
+    first_name character varying NOT NULL,
+    last_name character varying NOT NULL,
+    dob date NOT NULL,
+    created_at timestamp without time zone NOT NULL,
+    updated_at timestamp without time zone NOT NULL,
+    estimated_dob boolean DEFAULT true NOT NULL,
+    old_group_id integer,
+    gender public.gender NOT NULL,
+    quartier character varying,
+    health_insurance text,
+    health_issues text,
+    hiv_tested boolean,
+    name_of_school character varying,
+    school_level_completed character varying,
+    year_of_dropout integer,
+    reason_for_leaving character varying,
+    notes text,
+    guardian_name character varying,
+    guardian_occupation character varying,
+    guardian_contact character varying,
+    family_members text,
+    old_mlid character varying,
+    deleted_at timestamp without time zone,
+    profile_image_id integer,
+    country_of_nationality text,
+    organization_id integer NOT NULL,
+    mlid character varying(8) NOT NULL
+);
+
+
+--
 -- Name: group_lesson_summaries; Type: VIEW; Schema: public; Owner: -
 --
 
 CREATE VIEW public.group_lesson_summaries AS
-SELECT
-    NULL::uuid AS lesson_id,
-    NULL::date AS lesson_date,
-    NULL::integer AS group_id,
-    NULL::integer AS chapter_id,
-    NULL::integer AS subject_id,
-    NULL::text AS group_chapter_name,
-    NULL::double precision AS average_mark,
-    NULL::bigint AS grade_count,
-    NULL::double precision AS attendance;
+ WITH lesson_enrollment_stats AS (
+         SELECT l_1.group_id,
+            l_1.id AS lesson_id,
+            count(DISTINCT s.id) AS student_count
+           FROM ((public.lessons l_1
+             JOIN public.enrollments en ON (((en.group_id = l_1.group_id) AND (en.active_since <= l_1.date) AND ((en.inactive_since IS NULL) OR (en.inactive_since >= l_1.date)))))
+             JOIN public.students s ON (((s.id = en.student_id) AND (s.deleted_at IS NULL))))
+          GROUP BY l_1.group_id, l_1.id
+        ), student_grade_stats AS (
+         SELECT l_1.group_id,
+            l_1.id AS lesson_id,
+            gr_1.student_id,
+            round(avg(gr_1.mark), 2) AS average_mark,
+            count(gr_1.mark) AS grade_count
+           FROM ((public.lessons l_1
+             JOIN public.grades gr_1 ON (((gr_1.lesson_id = l_1.id) AND (gr_1.deleted_at IS NULL))))
+             JOIN public.students s ON (((s.id = gr_1.student_id) AND (s.deleted_at IS NULL))))
+          WHERE (EXISTS ( SELECT 1
+                   FROM public.enrollments en
+                  WHERE ((en.group_id = l_1.group_id) AND (en.student_id = gr_1.student_id) AND (en.active_since <= l_1.date) AND ((en.inactive_since IS NULL) OR (en.inactive_since >= l_1.date)))))
+          GROUP BY l_1.group_id, l_1.id, gr_1.student_id
+        ), lesson_grade_stats AS (
+         SELECT student_grade_stats.group_id,
+            student_grade_stats.lesson_id,
+            (round(avg(student_grade_stats.average_mark), 2))::double precision AS average_mark,
+            (sum(student_grade_stats.grade_count))::bigint AS grade_count,
+            count(*) AS graded_student_count
+           FROM student_grade_stats
+          GROUP BY student_grade_stats.group_id, student_grade_stats.lesson_id
+        )
+ SELECT l.id AS lesson_id,
+    l.date AS lesson_date,
+    gr.id AS group_id,
+    gr.chapter_id,
+    l.subject_id,
+    concat(gr.group_name, ' - ', c.chapter_name) AS group_chapter_name,
+    lgs.average_mark,
+    COALESCE(lgs.grade_count, (0)::bigint) AS grade_count,
+    (round((((COALESCE(lgs.graded_student_count, (0)::bigint))::numeric / (les.student_count)::numeric) * (100)::numeric), 2))::double precision AS attendance
+   FROM ((((public.lessons l
+     JOIN public.groups gr ON ((gr.id = l.group_id)))
+     JOIN public.chapters c ON ((c.id = gr.chapter_id)))
+     JOIN lesson_enrollment_stats les ON (((les.lesson_id = l.id) AND (les.group_id = gr.id))))
+     LEFT JOIN lesson_grade_stats lgs ON (((lgs.lesson_id = l.id) AND (lgs.group_id = gr.id))));
+
+
+--
+-- Name: skills; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.skills (
+    id integer NOT NULL,
+    skill_name character varying NOT NULL,
+    organization_id integer NOT NULL,
+    created_at timestamp without time zone NOT NULL,
+    updated_at timestamp without time zone NOT NULL,
+    skill_description text,
+    deleted_at timestamp without time zone
+);
+
+
+--
+-- Name: group_skill_growths; Type: VIEW; Schema: public; Owner: -
+--
+
+CREATE VIEW public.group_skill_growths AS
+ WITH eligible_grades AS (
+         SELECT l.group_id,
+            gr.student_id,
+            gr.skill_id,
+            sk.skill_name,
+            gr.mark,
+            l.date AS lesson_date,
+            l.id AS lesson_id,
+            gr.id AS grade_id
+           FROM (((public.grades gr
+             JOIN public.lessons l ON (((l.id = gr.lesson_id) AND (l.deleted_at IS NULL))))
+             JOIN public.students s ON (((s.id = gr.student_id) AND (s.deleted_at IS NULL))))
+             JOIN public.skills sk ON ((sk.id = gr.skill_id)))
+          WHERE ((gr.deleted_at IS NULL) AND (EXISTS ( SELECT 1
+                   FROM public.enrollments current_enrollment
+                  WHERE ((current_enrollment.group_id = l.group_id) AND (current_enrollment.student_id = gr.student_id) AND (current_enrollment.active_since <= CURRENT_DATE) AND ((current_enrollment.inactive_since IS NULL) OR (current_enrollment.inactive_since > CURRENT_DATE))))) AND (EXISTS ( SELECT 1
+                   FROM public.enrollments grade_enrollment
+                  WHERE ((grade_enrollment.group_id = l.group_id) AND (grade_enrollment.student_id = gr.student_id) AND (grade_enrollment.active_since <= l.date) AND ((grade_enrollment.inactive_since IS NULL) OR (grade_enrollment.inactive_since >= l.date))))))
+        ), ranked_grades AS (
+         SELECT eligible_grades.group_id,
+            eligible_grades.student_id,
+            eligible_grades.skill_id,
+            eligible_grades.skill_name,
+            eligible_grades.mark,
+            eligible_grades.lesson_date,
+            eligible_grades.lesson_id,
+            eligible_grades.grade_id,
+            row_number() OVER (PARTITION BY eligible_grades.group_id, eligible_grades.student_id, eligible_grades.skill_id ORDER BY eligible_grades.lesson_date, eligible_grades.lesson_id, eligible_grades.grade_id) AS first_rank,
+            row_number() OVER (PARTITION BY eligible_grades.group_id, eligible_grades.student_id, eligible_grades.skill_id ORDER BY eligible_grades.lesson_date DESC, eligible_grades.lesson_id DESC, eligible_grades.grade_id DESC) AS last_rank
+           FROM eligible_grades
+        ), student_skill_growths AS (
+         SELECT ranked_grades.group_id,
+            ranked_grades.student_id,
+            ranked_grades.skill_id,
+            max((ranked_grades.skill_name)::text) AS skill_name,
+            max(ranked_grades.mark) FILTER (WHERE (ranked_grades.first_rank = 1)) AS first_mark,
+            max(ranked_grades.mark) FILTER (WHERE (ranked_grades.last_rank = 1)) AS last_mark,
+            count(*) AS grade_count
+           FROM ranked_grades
+          GROUP BY ranked_grades.group_id, ranked_grades.student_id, ranked_grades.skill_id
+        )
+ SELECT group_id,
+    skill_id,
+    max(skill_name) AS skill_name,
+    avg(((last_mark - first_mark))::numeric) AS growth
+   FROM student_skill_growths
+  WHERE (grade_count >= 2)
+  GROUP BY group_id, skill_id;
 
 
 --
@@ -511,22 +681,6 @@ SELECT
     NULL::text AS full_mlid,
     NULL::character varying AS organization_name,
     NULL::bigint AS student_count;
-
-
---
--- Name: groups; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.groups (
-    id integer NOT NULL,
-    created_at timestamp without time zone NOT NULL,
-    updated_at timestamp without time zone NOT NULL,
-    group_name character varying DEFAULT ''::character varying NOT NULL,
-    chapter_id integer,
-    deleted_at timestamp without time zone,
-    mlid character varying(2) NOT NULL,
-    CONSTRAINT uppercase CHECK (((mlid)::text = upper((mlid)::text)))
-);
 
 
 --
@@ -560,42 +714,6 @@ SELECT
     NULL::numeric AS average_mark,
     NULL::bigint AS grade_count,
     NULL::integer AS subject_id;
-
-
---
--- Name: lesson_table_rows; Type: VIEW; Schema: public; Owner: -
---
-
-CREATE VIEW public.lesson_table_rows AS
-SELECT
-    NULL::integer AS group_id,
-    NULL::date AS date,
-    NULL::timestamp without time zone AS created_at,
-    NULL::timestamp without time zone AS updated_at,
-    NULL::integer AS subject_id,
-    NULL::timestamp without time zone AS deleted_at,
-    NULL::uuid AS id,
-    NULL::character varying AS group_name,
-    NULL::character varying AS chapter_name,
-    NULL::character varying AS subject_name,
-    NULL::bigint AS group_student_count,
-    NULL::bigint AS graded_student_count,
-    NULL::numeric AS average_mark;
-
-
---
--- Name: lessons; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.lessons (
-    group_id integer NOT NULL,
-    date date NOT NULL,
-    created_at timestamp without time zone NOT NULL,
-    updated_at timestamp without time zone NOT NULL,
-    subject_id integer NOT NULL,
-    deleted_at timestamp without time zone,
-    id uuid DEFAULT public.uuid_generate_v4() NOT NULL
-);
 
 
 --
@@ -792,24 +910,6 @@ CREATE VIEW public.organization_members AS
 
 
 --
--- Name: organization_summaries; Type: VIEW; Schema: public; Owner: -
---
-
-CREATE VIEW public.organization_summaries AS
-SELECT
-    NULL::integer AS id,
-    NULL::character varying AS organization_name,
-    NULL::character varying(3) AS organization_mlid,
-    NULL::integer AS chapter_count,
-    NULL::integer AS group_count,
-    NULL::integer AS student_count,
-    NULL::character varying AS country,
-    NULL::timestamp without time zone AS updated_at,
-    NULL::timestamp without time zone AS created_at,
-    NULL::timestamp without time zone AS deleted_at;
-
-
---
 -- Name: organizations; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -825,6 +925,44 @@ CREATE TABLE public.organizations (
     country_code character varying,
     CONSTRAINT uppercase CHECK (((mlid)::text = upper((mlid)::text)))
 );
+
+
+--
+-- Name: organization_summaries; Type: VIEW; Schema: public; Owner: -
+--
+
+CREATE VIEW public.organization_summaries AS
+ WITH chapter_counts AS (
+         SELECT chapters.organization_id,
+            (count(*) FILTER (WHERE (chapters.deleted_at IS NULL)))::integer AS chapter_count
+           FROM public.chapters
+          GROUP BY chapters.organization_id
+        ), group_counts AS (
+         SELECT c.organization_id,
+            (count(*) FILTER (WHERE ((g.id IS NOT NULL) AND (g.deleted_at IS NULL))))::integer AS group_count
+           FROM (public.chapters c
+             LEFT JOIN public.groups g ON ((g.chapter_id = c.id)))
+          GROUP BY c.organization_id
+        ), student_counts AS (
+         SELECT students.organization_id,
+            (count(*) FILTER (WHERE (students.deleted_at IS NULL)))::integer AS student_count
+           FROM public.students
+          GROUP BY students.organization_id
+        )
+ SELECT o.id,
+    o.organization_name,
+    o.mlid AS organization_mlid,
+    COALESCE(cc.chapter_count, 0) AS chapter_count,
+    COALESCE(gc.group_count, 0) AS group_count,
+    COALESCE(sc.student_count, 0) AS student_count,
+    o.country,
+    o.updated_at,
+    o.created_at,
+    o.deleted_at
+   FROM (((public.organizations o
+     LEFT JOIN chapter_counts cc ON ((cc.organization_id = o.id)))
+     LEFT JOIN group_counts gc ON ((gc.organization_id = o.id)))
+     LEFT JOIN student_counts sc ON ((sc.organization_id = o.id)));
 
 
 --
@@ -888,21 +1026,6 @@ ALTER SEQUENCE public.roles_id_seq OWNED BY public.roles.id;
 
 CREATE TABLE public.schema_migrations (
     version character varying NOT NULL
-);
-
-
---
--- Name: skills; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.skills (
-    id integer NOT NULL,
-    skill_name character varying NOT NULL,
-    organization_id integer NOT NULL,
-    created_at timestamp without time zone NOT NULL,
-    updated_at timestamp without time zone NOT NULL,
-    skill_description text,
-    deleted_at timestamp without time zone
 );
 
 
@@ -1005,42 +1128,6 @@ SELECT
     NULL::numeric AS average_mark,
     NULL::bigint AS grade_count,
     NULL::jsonb AS skill_marks;
-
-
---
--- Name: students; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.students (
-    id integer NOT NULL,
-    first_name character varying NOT NULL,
-    last_name character varying NOT NULL,
-    dob date NOT NULL,
-    created_at timestamp without time zone NOT NULL,
-    updated_at timestamp without time zone NOT NULL,
-    estimated_dob boolean DEFAULT true NOT NULL,
-    old_group_id integer,
-    gender public.gender NOT NULL,
-    quartier character varying,
-    health_insurance text,
-    health_issues text,
-    hiv_tested boolean,
-    name_of_school character varying,
-    school_level_completed character varying,
-    year_of_dropout integer,
-    reason_for_leaving character varying,
-    notes text,
-    guardian_name character varying,
-    guardian_occupation character varying,
-    guardian_contact character varying,
-    family_members text,
-    old_mlid character varying,
-    deleted_at timestamp without time zone,
-    profile_image_id integer,
-    country_of_nationality text,
-    organization_id integer NOT NULL,
-    mlid character varying(8) NOT NULL
-);
 
 
 --
@@ -1497,6 +1584,13 @@ ALTER TABLE ONLY public.users
 
 
 --
+-- Name: index_active_grades_on_lesson_and_student_for_statistics; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_active_grades_on_lesson_and_student_for_statistics ON public.grades USING btree (lesson_id, student_id) INCLUDE (mark, skill_id) WHERE (deleted_at IS NULL);
+
+
+--
 -- Name: index_assignments_on_skill_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -1539,20 +1633,6 @@ CREATE INDEX index_deleted_lessons_on_group_id ON public.deleted_lessons USING b
 
 
 --
--- Name: index_deleted_lessons_on_lesson_id; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE UNIQUE INDEX index_deleted_lessons_on_lesson_id ON public.deleted_lessons USING btree (lesson_id);
-
-
---
--- Name: index_deleted_lessons_on_subject_id; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX index_deleted_lessons_on_subject_id ON public.deleted_lessons USING btree (subject_id);
-
-
---
 -- Name: index_enrollments_on_group_dates_and_student; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -1578,13 +1658,6 @@ CREATE INDEX index_enrollments_on_student_id ON public.enrollments USING btree (
 --
 
 CREATE UNIQUE INDEX index_grade_descriptors_on_skill_id_and_mark ON public.grade_descriptors USING btree (skill_id, mark);
-
-
---
--- Name: index_active_grades_on_lesson_and_student_for_statistics; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX index_active_grades_on_lesson_and_student_for_statistics ON public.grades USING btree (lesson_id, student_id) INCLUDE (mark, skill_id) WHERE (deleted_at IS NULL);
 
 
 --
@@ -1728,13 +1801,6 @@ CREATE INDEX index_tags_on_organization_id ON public.tags USING btree (organizat
 
 
 --
--- Name: index_users_on_preferred_chapter_id; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX index_users_on_preferred_chapter_id ON public.users USING btree (preferred_chapter_id);
-
-
---
 -- Name: index_users_on_email; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -1742,10 +1808,80 @@ CREATE UNIQUE INDEX index_users_on_email ON public.users USING btree (email);
 
 
 --
+-- Name: index_users_on_preferred_chapter_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_users_on_preferred_chapter_id ON public.users USING btree (preferred_chapter_id);
+
+
+--
 -- Name: index_users_roles_on_user_id_and_role_id; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX index_users_roles_on_user_id_and_role_id ON public.users_roles USING btree (user_id, role_id);
+
+
+--
+-- Name: chapter_summaries _RETURN; Type: RULE; Schema: public; Owner: -
+--
+
+CREATE OR REPLACE VIEW public.chapter_summaries AS
+ SELECT c.id,
+    c.chapter_name,
+    c.mlid AS chapter_mlid,
+    o.mlid AS organization_mlid,
+    concat(o.mlid, '-', c.mlid) AS full_mlid,
+    c.organization_id,
+    o.organization_name,
+    c.deleted_at,
+    (count(DISTINCT
+        CASE
+            WHEN (g.deleted_at IS NULL) THEN g.id
+            ELSE NULL::integer
+        END))::integer AS group_count,
+    (count(DISTINCT
+        CASE
+            WHEN ((en.active_since <= CURRENT_DATE) AND ((en.inactive_since IS NULL) OR (en.inactive_since >= CURRENT_DATE)) AND (s.deleted_at IS NULL)) THEN s.id
+            ELSE NULL::integer
+        END))::integer AS student_count,
+    c.created_at,
+    c.updated_at
+   FROM ((((public.chapters c
+     LEFT JOIN public.groups g ON ((g.chapter_id = c.id)))
+     LEFT JOIN public.enrollments en ON ((en.group_id = g.id)))
+     LEFT JOIN public.students s ON ((s.id = en.student_id)))
+     LEFT JOIN public.organizations o ON ((c.organization_id = o.id)))
+  GROUP BY c.id, o.id;
+
+
+--
+-- Name: group_summaries _RETURN; Type: RULE; Schema: public; Owner: -
+--
+
+CREATE OR REPLACE VIEW public.group_summaries AS
+ SELECT g.id,
+    g.group_name,
+    g.deleted_at,
+    g.created_at,
+    g.chapter_id,
+    c.chapter_name,
+    o.id AS organization_id,
+    o.mlid AS organization_mlid,
+    c.mlid AS chapter_mlid,
+    g.mlid,
+    concat(o.mlid, '-', c.mlid, '-', g.mlid) AS full_mlid,
+    o.organization_name,
+    sum(
+        CASE
+            WHEN ((en.active_since <= CURRENT_DATE) AND ((en.inactive_since IS NULL) OR (en.inactive_since >= CURRENT_DATE)) AND (s.deleted_at IS NULL)) THEN 1
+            ELSE 0
+        END) AS student_count
+   FROM ((((public.groups g
+     LEFT JOIN public.enrollments en ON ((g.id = en.group_id)))
+     LEFT JOIN public.students s ON ((s.id = en.student_id)))
+     LEFT JOIN public.chapters c ON ((g.chapter_id = c.id)))
+     LEFT JOIN public.organizations o ON ((c.organization_id = o.id)))
+  GROUP BY g.id, c.id, o.id;
 
 
 --
@@ -1792,26 +1928,22 @@ CREATE OR REPLACE VIEW public.performance_per_group_per_skill_per_lessons AS
 
 
 --
--- Name: subject_summaries _RETURN; Type: RULE; Schema: public; Owner: -
+-- Name: student_analytics_summaries _RETURN; Type: RULE; Schema: public; Owner: -
 --
 
-CREATE OR REPLACE VIEW public.subject_summaries AS
- SELECT su.id,
-    su.subject_name,
-    su.organization_id,
-    sum(
-        CASE
-            WHEN (a.deleted_at IS NOT NULL) THEN 0
-            ELSE 1
-        END) AS skill_count,
-    su.created_at,
-    su.updated_at,
-    su.deleted_at
-   FROM ((public.subjects su
-     LEFT JOIN public.assignments a ON ((su.id = a.subject_id)))
-     LEFT JOIN public.skills sk ON ((sk.id = a.skill_id)))
-  WHERE (sk.deleted_at IS NULL)
-  GROUP BY su.id;
+CREATE OR REPLACE VIEW public.student_analytics_summaries AS
+ SELECT s.id,
+    s.organization_id,
+    s.first_name,
+    s.last_name,
+    s.old_group_id,
+    COALESCE(array_agg(en.group_id) FILTER (WHERE (en.group_id IS NOT NULL)), '{}'::bigint[]) AS enrolled_group_ids
+   FROM ((public.students s
+     JOIN public.organizations o ON ((s.organization_id = o.id)))
+     JOIN public.enrollments en ON ((s.id = en.student_id)))
+  WHERE (s.deleted_at IS NULL)
+  GROUP BY s.id, s.first_name, s.last_name
+  ORDER BY s.last_name, s.first_name;
 
 
 --
@@ -1835,155 +1967,32 @@ CREATE OR REPLACE VIEW public.student_averages AS
      JOIN public.lessons l ON (((l.id = g.lesson_id) AND (l.subject_id = su.id))))
   GROUP BY s.id, su.id, sk.skill_name;
 
---
--- Name: group_lesson_summaries _RETURN; Type: RULE; Schema: public; Owner: -
---
-
-CREATE OR REPLACE VIEW public.group_lesson_summaries AS
-WITH lesson_enrollment_stats AS (
-    SELECT l.group_id,
-           l.id AS lesson_id,
-           COUNT(DISTINCT s.id) AS student_count
-    FROM public.lessons l
-        JOIN public.enrollments en
-          ON en.group_id = l.group_id
-         AND en.active_since <= l.date
-         AND (en.inactive_since IS NULL OR en.inactive_since >= l.date)
-        JOIN public.students s
-          ON s.id = en.student_id
-         AND s.deleted_at IS NULL
-    GROUP BY l.group_id, l.id
-),
-student_grade_stats AS (
-    SELECT l.group_id,
-           l.id AS lesson_id,
-           gr.student_id,
-           ROUND(AVG(gr.mark), 2) AS average_mark,
-           COUNT(gr.mark) AS grade_count
-    FROM public.lessons l
-        JOIN public.grades gr
-          ON gr.lesson_id = l.id
-         AND gr.deleted_at IS NULL
-        JOIN public.students s
-          ON s.id = gr.student_id
-         AND s.deleted_at IS NULL
-    WHERE EXISTS (
-        SELECT 1
-        FROM public.enrollments en
-        WHERE en.group_id = l.group_id
-          AND en.student_id = gr.student_id
-          AND en.active_since <= l.date
-          AND (en.inactive_since IS NULL OR en.inactive_since >= l.date)
-    )
-    GROUP BY l.group_id, l.id, gr.student_id
-),
-lesson_grade_stats AS (
-    SELECT group_id,
-           lesson_id,
-           ROUND(AVG(average_mark)::NUMERIC, 2)::FLOAT AS average_mark,
-           SUM(grade_count)::BIGINT AS grade_count,
-           COUNT(*) AS graded_student_count
-    FROM student_grade_stats
-    GROUP BY group_id, lesson_id
-)
-SELECT l.id AS lesson_id,
-       l.date AS lesson_date,
-       gr.id AS group_id,
-       gr.chapter_id,
-       l.subject_id,
-       CONCAT(gr.group_name, ' - ', c.chapter_name) AS group_chapter_name,
-       lgs.average_mark,
-       COALESCE(lgs.grade_count, 0)::BIGINT AS grade_count,
-       ROUND(
-           COALESCE(lgs.graded_student_count, 0)::NUMERIC / les.student_count * 100,
-           2
-       )::FLOAT AS attendance
-FROM public.lessons l
-    JOIN public.groups gr ON gr.id = l.group_id
-    JOIN public.chapters c ON c.id = gr.chapter_id
-    JOIN lesson_enrollment_stats les
-      ON les.lesson_id = l.id
-     AND les.group_id = gr.id
-    LEFT JOIN lesson_grade_stats lgs
-      ON lgs.lesson_id = l.id
-     AND lgs.group_id = gr.id;
 
 --
--- Name: group_skill_growths; Type: VIEW; Schema: public; Owner: -
+-- Name: student_lesson_details _RETURN; Type: RULE; Schema: public; Owner: -
 --
 
-CREATE VIEW public.group_skill_growths AS
-WITH eligible_grades AS (
-    SELECT l.group_id,
-           gr.student_id,
-           gr.skill_id,
-           sk.skill_name,
-           gr.mark,
-           l.date AS lesson_date,
-           l.id AS lesson_id,
-           gr.id AS grade_id
-    FROM public.grades gr
-        JOIN public.lessons l
-          ON l.id = gr.lesson_id
-         AND l.deleted_at IS NULL
-        JOIN public.students s
-          ON s.id = gr.student_id
-         AND s.deleted_at IS NULL
-        JOIN public.skills sk ON sk.id = gr.skill_id
-    WHERE gr.deleted_at IS NULL
-      AND EXISTS (
-          SELECT 1
-          FROM public.enrollments current_enrollment
-          WHERE current_enrollment.group_id = l.group_id
-            AND current_enrollment.student_id = gr.student_id
-            AND current_enrollment.active_since <= CURRENT_DATE
-            AND (
-                current_enrollment.inactive_since IS NULL
-                OR current_enrollment.inactive_since > CURRENT_DATE
-            )
-      )
-      AND EXISTS (
-          SELECT 1
-          FROM public.enrollments grade_enrollment
-          WHERE grade_enrollment.group_id = l.group_id
-            AND grade_enrollment.student_id = gr.student_id
-            AND grade_enrollment.active_since <= l.date
-            AND (
-                grade_enrollment.inactive_since IS NULL
-                OR grade_enrollment.inactive_since >= l.date
-            )
-      )
-),
-ranked_grades AS (
-    SELECT eligible_grades.*,
-           ROW_NUMBER() OVER (
-               PARTITION BY group_id, student_id, skill_id
-               ORDER BY lesson_date, lesson_id, grade_id
-           ) AS first_rank,
-           ROW_NUMBER() OVER (
-               PARTITION BY group_id, student_id, skill_id
-               ORDER BY lesson_date DESC, lesson_id DESC, grade_id DESC
-           ) AS last_rank
-    FROM eligible_grades
-),
-student_skill_growths AS (
-    SELECT group_id,
-           student_id,
-           skill_id,
-           MAX(skill_name) AS skill_name,
-           MAX(mark) FILTER (WHERE first_rank = 1) AS first_mark,
-           MAX(mark) FILTER (WHERE last_rank = 1) AS last_mark,
-           COUNT(*) AS grade_count
-    FROM ranked_grades
-    GROUP BY group_id, student_id, skill_id
-)
-SELECT group_id,
-       skill_id,
-       MAX(skill_name) AS skill_name,
-       AVG((last_mark - first_mark)::NUMERIC) AS growth
-FROM student_skill_growths
-WHERE grade_count >= 2
-GROUP BY group_id, skill_id;
+CREATE OR REPLACE VIEW public.student_lesson_details AS
+ SELECT s.id AS student_id,
+    s.first_name,
+    s.last_name,
+    s.deleted_at AS student_deleted_at,
+    l.id AS lesson_id,
+    l.date,
+    l.deleted_at AS lesson_deleted_at,
+    l.subject_id,
+    round(avg(g.mark), 2) AS average_mark,
+    count(g.mark) AS grade_count,
+    COALESCE(jsonb_object_agg(g.skill_id, jsonb_build_object('mark', g.mark, 'grade_descriptor_id', g.grade_descriptor_id, 'skill_name', sk.skill_name)) FILTER (WHERE (sk.skill_name IS NOT NULL)), '{}'::jsonb) AS skill_marks
+   FROM ((((public.students s
+     JOIN public.enrollments en ON ((s.id = en.student_id)))
+     JOIN public.lessons l ON ((en.group_id = l.group_id)))
+     LEFT JOIN public.grades g ON (((g.student_id = s.id) AND (g.lesson_id = l.id) AND (g.deleted_at IS NULL))))
+     LEFT JOIN public.skills sk ON ((sk.id = g.skill_id)))
+  WHERE ((en.active_since <= l.date) AND ((en.inactive_since IS NULL) OR (en.inactive_since >= l.date)))
+  GROUP BY s.id, l.id
+  ORDER BY l.subject_id;
+
 
 --
 -- Name: student_lesson_summaries _RETURN; Type: RULE; Schema: public; Owner: -
@@ -2040,150 +2049,26 @@ CREATE OR REPLACE VIEW public.student_tag_table_rows AS
 
 
 --
--- Name: group_summaries _RETURN; Type: RULE; Schema: public; Owner: -
+-- Name: subject_summaries _RETURN; Type: RULE; Schema: public; Owner: -
 --
 
-CREATE OR REPLACE VIEW public.group_summaries AS
- SELECT g.id,
-    g.group_name,
-    g.deleted_at,
-    g.created_at,
-    g.chapter_id,
-    c.chapter_name,
-    o.id AS organization_id,
-    o.mlid AS organization_mlid,
-    c.mlid AS chapter_mlid,
-    g.mlid,
-    concat(o.mlid, '-', c.mlid, '-', g.mlid) AS full_mlid,
-    o.organization_name,
+CREATE OR REPLACE VIEW public.subject_summaries AS
+ SELECT su.id,
+    su.subject_name,
+    su.organization_id,
     sum(
         CASE
-            WHEN ((en.active_since <= CURRENT_DATE) AND ((en.inactive_since IS NULL) OR (en.inactive_since >= CURRENT_DATE)) AND (s.deleted_at IS NULL)) THEN 1
-            ELSE 0
-        END) AS student_count
-   FROM ((((public.groups g
-     LEFT JOIN public.enrollments en ON ((g.id = en.group_id)))
-     LEFT JOIN public.students s ON ((s.id = en.student_id)))
-     LEFT JOIN public.chapters c ON ((g.chapter_id = c.id)))
-     LEFT JOIN public.organizations o ON ((c.organization_id = o.id)))
-  GROUP BY g.id, c.id, o.id;
-
-
---
--- Name: student_lesson_details _RETURN; Type: RULE; Schema: public; Owner: -
---
-
-CREATE OR REPLACE VIEW public.student_lesson_details AS
- SELECT s.id AS student_id,
-    s.first_name,
-    s.last_name,
-    s.deleted_at AS student_deleted_at,
-    l.id AS lesson_id,
-    l.date,
-    l.deleted_at AS lesson_deleted_at,
-    l.subject_id,
-    round(avg(g.mark), 2) AS average_mark,
-    count(g.mark) AS grade_count,
-    COALESCE(jsonb_object_agg(g.skill_id, jsonb_build_object('mark', g.mark, 'grade_descriptor_id', g.grade_descriptor_id, 'skill_name', sk.skill_name)) FILTER (WHERE (sk.skill_name IS NOT NULL)), '{}'::jsonb) AS skill_marks
-   FROM ((((public.students s
-     JOIN public.enrollments en ON ((s.id = en.student_id)))
-     JOIN public.lessons l ON ((en.group_id = l.group_id)))
-     LEFT JOIN public.grades g ON (((g.student_id = s.id) AND (g.lesson_id = l.id) AND (g.deleted_at IS NULL))))
-     LEFT JOIN public.skills sk ON ((sk.id = g.skill_id)))
-  WHERE ((en.active_since <= l.date) AND ((en.inactive_since IS NULL) OR (en.inactive_since >= l.date)))
-  GROUP BY s.id, l.id
-  ORDER BY l.subject_id;
-
-
---
--- Name: student_analytics_summaries _RETURN; Type: RULE; Schema: public; Owner: -
---
-
-CREATE OR REPLACE VIEW public.student_analytics_summaries AS
- SELECT s.id,
-    s.organization_id,
-    s.first_name,
-    s.last_name,
-    s.old_group_id,
-    COALESCE(array_agg(en.group_id) FILTER (WHERE (en.group_id IS NOT NULL)), '{}'::bigint[]) AS enrolled_group_ids
-   FROM ((public.students s
-     JOIN public.organizations o ON ((s.organization_id = o.id)))
-     JOIN public.enrollments en ON ((s.id = en.student_id)))
-  WHERE (s.deleted_at IS NULL)
-  GROUP BY s.id, s.first_name, s.last_name
-  ORDER BY s.last_name, s.first_name;
-
-
---
--- Name: chapter_summaries _RETURN; Type: RULE; Schema: public; Owner: -
---
-
-CREATE OR REPLACE VIEW public.chapter_summaries AS
- SELECT c.id,
-    c.chapter_name,
-    c.mlid AS chapter_mlid,
-    o.mlid AS organization_mlid,
-    concat(o.mlid, '-', c.mlid) AS full_mlid,
-    c.organization_id,
-    o.organization_name,
-    c.deleted_at,
-    (count(DISTINCT
-        CASE
-            WHEN (g.deleted_at IS NULL) THEN g.id
-            ELSE NULL::integer
-        END))::integer AS group_count,
-    (count(DISTINCT
-        CASE
-            WHEN ((en.active_since <= CURRENT_DATE) AND ((en.inactive_since IS NULL) OR (en.inactive_since >= CURRENT_DATE)) AND (s.deleted_at IS NULL)) THEN s.id
-            ELSE NULL::integer
-        END))::integer AS student_count,
-    c.created_at,
-    c.updated_at
-   FROM ((((public.chapters c
-     LEFT JOIN public.groups g ON ((g.chapter_id = c.id)))
-     LEFT JOIN public.enrollments en ON ((en.group_id = g.id)))
-     LEFT JOIN public.students s ON ((s.id = en.student_id)))
-     LEFT JOIN public.organizations o ON ((c.organization_id = o.id)))
-  GROUP BY c.id, o.id;
-
---
--- Name: organization_summaries _RETURN; Type: RULE; Schema: public; Owner: -
---
-
-CREATE OR REPLACE VIEW public.organization_summaries AS
-WITH chapter_counts AS (
-    SELECT organization_id,
-           COUNT(*) FILTER (WHERE deleted_at IS NULL)::INT AS chapter_count
-    FROM public.chapters
-    GROUP BY organization_id
-),
-group_counts AS (
-    SELECT c.organization_id,
-           COUNT(*) FILTER (WHERE g.id IS NOT NULL AND g.deleted_at IS NULL)::INT AS group_count
-    FROM public.chapters c
-        LEFT JOIN public.groups g ON g.chapter_id = c.id
-    GROUP BY c.organization_id
-),
-student_counts AS (
-    SELECT organization_id,
-           COUNT(*) FILTER (WHERE deleted_at IS NULL)::INT AS student_count
-    FROM public.students
-    GROUP BY organization_id
-)
-SELECT o.id,
-       o.organization_name,
-       o.mlid AS organization_mlid,
-       COALESCE(cc.chapter_count, 0)::INT AS chapter_count,
-       COALESCE(gc.group_count, 0)::INT AS group_count,
-       COALESCE(sc.student_count, 0)::INT AS student_count,
-       o.country,
-       o.updated_at,
-       o.created_at,
-       o.deleted_at
-FROM public.organizations o
-    LEFT JOIN chapter_counts cc ON cc.organization_id = o.id
-    LEFT JOIN group_counts gc ON gc.organization_id = o.id
-    LEFT JOIN student_counts sc ON sc.organization_id = o.id;
+            WHEN (a.deleted_at IS NOT NULL) THEN 0
+            ELSE 1
+        END) AS skill_count,
+    su.created_at,
+    su.updated_at,
+    su.deleted_at
+   FROM ((public.subjects su
+     LEFT JOIN public.assignments a ON ((su.id = a.subject_id)))
+     LEFT JOIN public.skills sk ON ((sk.id = a.skill_id)))
+  WHERE (sk.deleted_at IS NULL)
+  GROUP BY su.id;
 
 
 --
@@ -2240,6 +2125,14 @@ ALTER TABLE ONLY public.students
 
 ALTER TABLE ONLY public.students
     ADD CONSTRAINT fk_rails_512f7ce835 FOREIGN KEY (profile_image_id) REFERENCES public.student_images(id);
+
+
+--
+-- Name: users fk_rails_584c77cf0b; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.users
+    ADD CONSTRAINT fk_rails_584c77cf0b FOREIGN KEY (preferred_chapter_id) REFERENCES public.chapters(id) ON DELETE SET NULL;
 
 
 --
@@ -2363,14 +2256,6 @@ ALTER TABLE ONLY public.subjects
 
 
 --
--- Name: users fk_rails_584c77cf0b; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.users
-    ADD CONSTRAINT fk_rails_584c77cf0b FOREIGN KEY (preferred_chapter_id) REFERENCES public.chapters(id) ON DELETE SET NULL;
-
-
---
 -- Name: users_roles users_roles_role_id_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2392,7 +2277,61 @@ ALTER TABLE ONLY public.users_roles
 
 SET search_path TO "$user", public;
 
+--
+-- Name: tracker_chat_budgets; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.tracker_chat_budgets (
+    id bigint NOT NULL,
+    month date NOT NULL,
+    used_microusd bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT tracker_chat_budgets_nonnegative CHECK ((used_microusd >= 0))
+);
+
+
+--
+-- Name: tracker_chat_budgets_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.tracker_chat_budgets_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: tracker_chat_budgets_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.tracker_chat_budgets_id_seq OWNED BY public.tracker_chat_budgets.id;
+
+
+--
+-- Name: tracker_chat_budgets id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tracker_chat_budgets ALTER COLUMN id SET DEFAULT nextval('public.tracker_chat_budgets_id_seq'::regclass);
+
+
+--
+-- Name: tracker_chat_budgets tracker_chat_budgets_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tracker_chat_budgets
+    ADD CONSTRAINT tracker_chat_budgets_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: index_tracker_chat_budgets_on_month; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX index_tracker_chat_budgets_on_month ON public.tracker_chat_budgets USING btree (month);
+
+
 INSERT INTO "schema_migrations" (version) VALUES
+('20261217100000'),
 ('20261029100000'),
 ('20260902000000'),
 ('20260901000001'),
@@ -2545,3 +2484,4 @@ INSERT INTO "schema_migrations" (version) VALUES
 ('20151221020928'),
 ('20151220030058'),
 ('20151101232844');
+

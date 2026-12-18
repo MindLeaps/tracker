@@ -2,23 +2,29 @@
 #
 # Table name: users
 #
-#  id                 :integer          not null, primary key
-#  current_sign_in_at :datetime
-#  current_sign_in_ip :string
-#  email              :string           default(""), not null
-#  image              :string
-#  last_sign_in_at    :datetime
-#  last_sign_in_ip    :string
-#  name               :string
-#  provider           :string
-#  sign_in_count      :integer          default(0), not null
-#  uid                :string
-#  created_at         :datetime         not null
-#  updated_at         :datetime         not null
+#  id                   :integer          not null, primary key
+#  current_sign_in_at   :datetime
+#  current_sign_in_ip   :string
+#  email                :string           default(""), not null
+#  image                :string
+#  last_sign_in_at      :datetime
+#  last_sign_in_ip      :string
+#  name                 :string
+#  provider             :string
+#  sign_in_count        :integer          default(0), not null
+#  uid                  :string
+#  created_at           :datetime         not null
+#  updated_at           :datetime         not null
+#  preferred_chapter_id :integer
 #
 # Indexes
 #
-#  index_users_on_email  (email) UNIQUE
+#  index_users_on_email                 (email) UNIQUE
+#  index_users_on_preferred_chapter_id  (preferred_chapter_id)
+#
+# Foreign Keys
+#
+#  fk_rails_...  (preferred_chapter_id => chapters.id) ON DELETE => nullify
 #
 FactoryBot.define do
   factory :user do

@@ -1,0 +1,11 @@
+<div class="space-y-4 text-base leading-7 text-gray-800">
+  <% presentation.narrative_parts.each do |part| %>
+    <% if part[:type] == 'heading' %>
+      <h4 class="text-lg font-semibold text-purple-950"><%= part[:text] %></h4>
+    <% elsif part[:type] == 'bullets' %>
+      <ul class="list-disc space-y-2 pl-6"><% part[:items].each do |item| %><li><%= item %></li><% end %></ul>
+    <% else %>
+      <p class="whitespace-pre-line"><%= part[:text] %></p>
+    <% end %>
+  <% end %>
+</div>

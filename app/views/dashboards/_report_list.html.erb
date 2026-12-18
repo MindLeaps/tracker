@@ -1,0 +1,24 @@
+<% rows = presentation.rows_for(section) %>
+<% if rows.empty? %>
+  <p class="text-sm text-gray-600">No eligible rows for this section.</p>
+<% else %>
+  <ul class="list-disc space-y-3 pl-6 text-base leading-7 text-gray-800">
+    <% rows.each do |row| %>
+      <li>
+        <% section[:columns].each_with_index do |column, index| %>
+          <% field = column[:field] %>
+          <%= ' · ' unless index.zero? %>
+          <% if field == 'label' && presentation.report.question.individual? && row['student_id'].present? %>
+            <%= link_to row['label'], reports_student_path(row['student_id']), class: 'font-semibold text-purple-800 underline underline-offset-2' %>
+          <% elsif field == 'value' && row[field] %>
+            <strong><%= column[:heading] %> <%= number_with_precision(row[field], precision: 2) %></strong>
+          <% elsif field == 'label' || field == 'organization' || field == 'country' %>
+            <%= presentation.display_value(row, field) %>
+          <% else %>
+            <span><%= column[:heading] %> <%= presentation.display_value(row, field) %></span>
+          <% end %>
+        <% end %>
+      </li>
+    <% end %>
+  </ul>
+<% end %>

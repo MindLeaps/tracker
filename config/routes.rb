@@ -50,7 +50,10 @@ Rails.application.routes.draw do
     end
   end
   resource :profile, only: %i[show update]
-  resource :dashboard, only: :show
+  resource :dashboard, only: :show do
+    get :overview
+    post :ask
+  end
   resources :organizations, only: %i[index new create show edit update destroy] do
     member { post :add_member }
     member { post :undelete }

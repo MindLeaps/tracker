@@ -1,0 +1,30 @@
+<% chart_data = presentation.chart_data(section) %>
+<% if chart_data.empty? %>
+  <p class="text-sm text-gray-600">No eligible rows for this chart.</p>
+<% else %>
+  <figure data-controller="tracker-report-chart" data-tracker-report-chart-type-value="<%= section[:type] %>"
+    data-tracker-report-chart-data-value="<%= chart_data.to_json %>" class="rounded-xl border border-gray-200 p-4 sm:p-5">
+    <figcaption class="mb-4 text-base font-semibold text-gray-800"><%= presentation.heading(section[:value_field]) %></figcaption>
+    <% if chart_data.size > 1 || chart_data.keys != ['Overall'] %>
+      <%= label_tag "chat-chart-breakdown-#{index}", 'Chart breakdown', class: 'mb-2 block text-sm font-semibold text-gray-700' %>
+      <%= select_tag "chat-chart-breakdown-#{index}", options_for_select(chart_data.keys.map { |key| [key.split(' · ').map(&:humanize).join(' · '), key] }),
+        class: 'mb-4 rounded-lg border-gray-300 px-4 py-3 text-base', data: { tracker_report_chart_target: 'filter', action: 'change->tracker-report-chart#render' } %>
+    <% end %>
+    <div hidden data-tracker-report-chart-target="display" class="relative w-full" style="height: <%= section[:type] == 'bar_chart' ? [260, chart_data.values.map { |data| data[:labels].size }.max * 36 + 80].max : 340 %>px">
+      <canvas data-tracker-report-chart-target="canvas" role="img" aria-label="<%= section[:heading] || presentation.heading(section[:value_field]) %>"></canvas>
+    </div>
+    <div data-tracker-report-chart-target="fallback">
+      <% chart_data.each_with_index do |(key, data), group_index| %>
+        <%= tag.ul hidden: group_index != 0, data: { tracker_report_chart_target: 'fallbackGroup', breakdown: key }, class: 'space-y-2' do %>
+          <% data[:datasets].each do |dataset| %>
+            <% if data[:datasets].many? %><li class="font-semibold text-gray-800"><%= dataset[:label] %></li><% end %>
+            <% data[:labels].zip(dataset[:data]).each do |label, value| %>
+              <% next if value.nil? %>
+              <li class="flex flex-wrap justify-between gap-2 border-b border-gray-100 py-2 text-sm"><span><%= label %></span><strong><%= number_with_precision(value, precision: 2) %></strong></li>
+            <% end %>
+          <% end %>
+        <% end %>
+      <% end %>
+    </div>
+  </figure>
+<% end %>

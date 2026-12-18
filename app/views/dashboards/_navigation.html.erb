@@ -1,0 +1,10 @@
+<div class="mb-8 flex flex-wrap items-center justify-between gap-4">
+  <h1 class="text-3xl font-bold tracking-tight text-purple-950">Dashboard</h1>
+  <nav aria-label="Dashboard sections" class="grid w-full grid-cols-2 gap-1 rounded-xl border border-purple-200 bg-white p-1.5 shadow-sm sm:w-auto">
+    <% [['Chapter overview', overview_dashboard_path, :overview], ['Ask Tracker', dashboard_path, :chat]].each do |label, path, section| %>
+      <% selected = active == section %>
+      <%= link_to label, path, aria: { current: selected ? 'page' : nil },
+        class: "flex items-center justify-center rounded-lg px-5 py-3 text-base font-semibold transition-colors focus-visible:ring-2 focus-visible:ring-purple-600 #{selected ? 'bg-purple-800 text-white shadow-sm' : 'text-purple-900 hover:bg-purple-50'}" %>
+    <% end %>
+  </nav>
+</div>

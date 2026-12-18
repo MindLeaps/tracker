@@ -1,0 +1,37 @@
+<% rows = presentation.rows_for(section) %>
+<% if rows.empty? %>
+  <p class="text-sm text-gray-600">No eligible rows for this section.</p>
+<% else %>
+  <div class="overflow-x-auto rounded-xl border border-gray-200">
+    <table class="w-full text-left text-base">
+      <caption class="sr-only"><%= section[:heading] || 'Report results' %></caption>
+      <thead class="bg-gray-50 text-gray-900">
+        <tr>
+          <% section[:columns].each do |column| %>
+            <th scope="col" class="border-b border-gray-200 px-4 py-3 font-semibold <%= 'text-right' if presentation.numeric?(column[:field]) %>"><%= column[:heading] %></th>
+          <% end %>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-gray-200">
+        <% rows.each do |row| %>
+          <tr class="hover:bg-purple-50/40">
+            <% section[:columns].each do |column| %>
+              <% field = column[:field] %>
+              <%= tag.td class: "px-4 py-3 #{'text-right tabular-nums' if presentation.numeric?(field)}" do %>
+                <% if field == 'label' && presentation.report.question.individual? && row['student_id'].present? %>
+                  <%= link_to row['label'], reports_student_path(row['student_id']), class: 'font-medium text-purple-800 underline underline-offset-2 hover:text-purple-950' %>
+                <% elsif field == 'value' && row[field] %>
+                  <span class="font-semibold"><%= number_with_precision(row[field], precision: 2) %></span>
+                <% elsif presentation.numeric?(field) && row[field] %>
+                  <%= number_with_delimiter(row[field]) %>
+                <% else %>
+                  <%= presentation.display_value(row, field) %>
+                <% end %>
+              <% end %>
+            <% end %>
+          </tr>
+        <% end %>
+      </tbody>
+    </table>
+  </div>
+<% end %>

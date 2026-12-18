@@ -1,0 +1,40 @@
+<section aria-labelledby="report-title" class="mt-7 rounded-2xl border border-purple-200 bg-white p-6 shadow-sm sm:p-9">
+  <header class="flex flex-wrap items-start justify-between gap-4 border-b border-gray-200 pb-5">
+    <div>
+      <h2 id="report-title" class="text-2xl font-bold leading-tight text-purple-950 sm:text-3xl"><%= presentation.title %></h2>
+      <p class="mt-2 text-base text-gray-600"><%= presentation.context %></p>
+    </div>
+    <% if presentation.csv? %>
+      <%= tag.a 'Download CSV', href: "data:text/csv;charset=utf-8;base64,#{Base64.strict_encode64(presentation.report.csv)}",
+        download: 'tracker-performance-report.csv', class: 'rounded-xl border-2 border-purple-700 px-5 py-3 text-base font-semibold text-purple-800 hover:bg-purple-50' %>
+    <% end %>
+  </header>
+
+  <% if presentation.report.rows.empty? %>
+    <p class="mt-6 text-base text-gray-700">No eligible assessments matched this report.</p>
+  <% else %>
+    <div class="mt-6 space-y-9">
+      <% presentation.sections.each_with_index do |section, index| %>
+        <section aria-label="<%= section[:heading] || section[:type].humanize %>" data-report-section="<%= section[:type] %>">
+          <% if section[:heading].present? %>
+            <h3 class="mb-3 text-xl font-semibold text-purple-950"><%= section[:heading] %></h3>
+          <% end %>
+          <% if section[:type] == 'summary' %>
+            <%= render 'report_narrative', presentation: %>
+          <% elsif section[:type] == 'table' %>
+            <%= render 'report_table', presentation:, section: %>
+          <% elsif section[:type] == 'list' %>
+            <%= render 'report_list', presentation:, section: %>
+          <% elsif section[:type] == 'highlights' %>
+            <%= render 'report_highlights', presentation:, section: %>
+          <% elsif %w[bar_chart column_chart line_chart].include?(section[:type]) %>
+            <%= render 'report_chart', presentation:, section:, index: %>
+          <% end %>
+        </section>
+      <% end %>
+    </div>
+    <footer class="mt-8 space-y-2 border-t border-gray-200 pt-4 text-sm leading-6 text-gray-600">
+      <% presentation.notes.each do |note| %><p><%= note %></p><% end %>
+    </footer>
+  <% end %>
+</section>
