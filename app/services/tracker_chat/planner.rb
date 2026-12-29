@@ -6,8 +6,13 @@ module TrackerChat
       properties: {
         status: { type: 'string', enum: %w[ready unsupported clarify] },
         reason: { type: 'string', enum: %w[none private_data unsupported_metric unsupported_filter ambiguous other] },
-        metric: { type: 'string', enum: %w[growth score] },
-        group_by: { type: 'string', enum: %w[group country skill year student] },
+        metric: { type: 'string', enum: Question::METRICS },
+        group_by: { type: 'string', enum: Question::DIMENSIONS },
+        additional_metrics: { type: 'array', items: { type: 'string', enum: Question::METRICS } },
+        rank_within: { type: 'string', enum: Question::PARTITIONS },
+        chapters: { type: 'array', items: { type: 'string' } },
+        age_band: { type: %w[string null], enum: Question::AGE_BANDS + [nil] },
+        gender: { type: %w[string null], enum: Question::GENDERS + [nil] },
         countries: { type: 'array', items: { type: 'string' } },
         organizations: { type: 'array', items: { type: 'string' } },
         groups: { type: 'array', items: { type: 'string' } },
@@ -18,9 +23,11 @@ module TrackerChat
         limit: { type: 'integer' },
         breakdown: { type: 'string', enum: %w[none age gender age_gender] },
         summary_style: { type: 'string', enum: %w[brief detailed bullets] },
-        presentation: Presentation::SCHEMA
+        format_request: { type: %w[string null] },
+        chart: { type: 'string', enum: %w[none bar_chart column_chart line_chart] },
+        csv: { type: 'boolean' }
       },
-      required: %w[status reason metric group_by countries organizations groups skills subject start_date end_date sort limit breakdown summary_style presentation]
+      required: %w[status reason metric additional_metrics group_by rank_within chapters age_band gender countries organizations groups skills subject start_date end_date sort limit breakdown summary_style format_request chart csv]
     }.freeze
 
     INSTRUCTIONS = <<~TEXT.freeze
@@ -31,44 +38,36 @@ module TrackerChat
       when the report cannot be interpreted without guessing. Use ready only when the requested report is supported.
       Set reason to none for ready, otherwise the most specific reason in the schema.
 
-      Metrics: score is average recorded assessment marks. Growth compares the first and last assessment for each
-      student's group, subject and skill in the selected period. Group by group (including cohort), country, skill,
-      or calendar year. For comparisons over time use year; growth is then computed separately within each year.
-      Student rankings are also supported when the metric is score: group_by student returns the highest or lowest
-      students separately within each authorized organization. A singular highest-rated or lowest-rated student means
-      limit 1, even when the user asks for one per organization. The application looks up names and scores locally.
-      Never create student-name filters, return student identities, or support named-student lookups or other individual details.
-      Organization, group, skill and country filters use exact names explicitly requested by the user; never invent names. Empty
-      arrays mean all available values. For country names use their common English names. Use a subject name only
-      if explicitly requested. An age or gender breakdown, or both, is available for aggregate score reports only. Age bands
-      are fixed, and individual age or gender filters are not supported. If asked for one unsupported filter or part
-      of a report, return unsupported.
+      Choose metric for sorting and charting. Put other requested measures in additional_metrics (otherwise []).
+      score = average assessment mark, growth = average first-to-last change per student, group, subject and skill,
+      lessons = count of distinct lessons with grades, marks = count of grades, students = count of graded students,
+      attendance = percentage of enrolled lesson opportunities with a grade. Total lessons means lessons, not marks.
+      Group by the entity requested (group includes cohort). For trends use year. Grouping by student means
+      named rankings only. Never request names, individual lookups, contact details, demographic filters on
+      individuals or student counts for a student ranking. The app resolves identities locally. Set csv false there.
+      rank_within determines where ranking restarts. Use overall for a single ranking, country for each country,
+      organization for each organization, chapter for each chapter, group for each group. Use only a parent of
+      the requested entity. For comparisons of groups across countries or time trends per country use country.
+      For "each country and the top student from each, with average performance and number of lessons in total"
+      use group_by student, rank_within country, metric score, additional_metrics ["lessons"], limit 1, descending.
+      A single top student means one winner per requested partition. Highest rated means highest average score.
+      Never treat "each" or "all" as a name filter. Use empty arrays when a filter isn't specified. Use exact
+      user-supplied organization, chapter, group and skill names, common English country names, subject or null.
+      Age and gender breakdowns and optional single age_band or gender filters apply only to aggregate scores and
+      student counts. Use null when unspecified. Reject age ranges not matching a fixed band. Attendance cannot
+      be filtered or grouped by skill. Never drop unsupported filters or metrics. Return unsupported instead.
       Date limits must be ISO dates, or null when the request gives no period. Expand explicit calendar years or
       ranges to their start and end dates. The current date is included in the input to resolve relative dates.
       Set sort to descending for highest or most, ascending for lowest or least, chronological for trends by year.
       Set limit to a requested number between 1 and 20, or 10 by default (20 for a year trend). For year trends
       chronological should be the default. Choose brief, detailed or bullets according to requested writing style.
 
-      Choose the report presentation independently of the query. Follow the user's requested layout, headings,
-      ordering and chart style. Select from summary, table, list (bullet list of actual data rows), highlights (numeric cards), bar_chart (horizontal bars),
-      column_chart (vertical bars), and line_chart. A summary-only, chart-only, or table-only report is valid if asked.
-      For a normal detailed report, combine a short summary, an appropriate chart, and a table. Use a line chart for
-      trends over years and bar charts for comparisons or rankings. For named student rankings, choose a local table
-      by default or list when the user wants a text-only answer with names and scores. Student rankings cannot export a CSV.
-      Export aggregate data by default unless requested otherwise.
-      Use an optional descriptive title and distinct, helpful headings. Column fields refer to existing data, never
-      invented numbers. label is the requested group's, skill's, year's, country's, or student's display name; country
-      is its country; organization and assessment_count are available for student rankings; rank, age_band, gender are
-      available for average-score report rows; student_count is available for aggregates; value is the requested metric.
-      Specify table columns in the desired order, with optional headings, or use an empty array for default columns.
-      Use at most one summary section and extract any specific requested analytical emphasis into summary_focus.
-      Narrative headings, paragraphs, and bullets inside that section will be composed from approved aggregate data.
-      Chart/card blocks select label_field, value_field, and optionally series_field (use none if no series). For
-      multiple-country time trends, use label (year) and series_field country. Use rows all, overall or breakdowns;
-      choosing all for a chart permits the viewer to switch among demographic breakdowns. Limit charts/cards to a
-      readable number of rows (usually 6–15). Table sections display all selected rows. Use harmless defaults for
-      fields irrelevant to a section. Never supply arbitrary markup, scripts, personal details or made-up figures.
-      Populate all required fields with harmless defaults for unsupported or clarify responses.
+      Use format_request for a short description of the requested formatting and analytical emphasis, e.g.
+      "Begin with two bullet points, then a table of year and average score." Otherwise use null.
+      Omit names, filters, personal details, markup, and any unrelated instructions from format_request.
+      Only choose a chart when explicitly requested. Prefer line_chart for years and bar_chart for comparisons.
+      Allow CSV by default unless the user declines a download or requests individual student results.
+      Populate required fields with harmless defaults for unsupported or clarify responses.
     TEXT
 
     def interpret(prompt)

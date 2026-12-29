@@ -12,13 +12,12 @@ RSpec.describe DashboardLearning do
   it 'does not flag plateaus, reversals or fewer than three assessments' do
     data = rows(1, [6, 6, 3]) + rows(2, [1, 5, 3]) + rows(3, [6, 5])
     learning = described_class.new(rows: data, week: (today - 6)..today)
-    expect(learning.patterns(:decline, 5)).to be_empty
-    expect(learning.patterns(:improvement, 3)).to be_empty
+    expect(learning.declines).to be_empty
   end
 
-  it 'sorts equal changes by recency and limits progress highlights to three students' do
-    data = rows(1, [1, 2, 3], today - 1) + rows(2, [1, 2, 3]) + rows(3, [1, 2, 5]) + rows(4, [1, 2, 3], today - 2)
+  it 'sorts equal changes by recency and limits declines to two students' do
+    data = rows(1, [5, 4, 3], today - 1) + rows(2, [5, 4, 3]) + rows(3, [6, 4, 1]) + rows(4, [5, 4, 3], today - 2)
     learning = described_class.new(rows: data, week: (today - 6)..today)
-    expect(learning.patterns(:improvement, 3).pluck(:student_id)).to eq [3, 2, 1]
+    expect(learning.declines.pluck(:student_id)).to eq [3, 2]
   end
 end

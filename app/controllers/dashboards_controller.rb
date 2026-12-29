@@ -13,7 +13,8 @@ class DashboardsController < HtmlController
                                     .find_by(id: current_user.preferred_chapter_id)
     return unless @chapter
 
-    @dashboard = ChapterDashboard.new(chapter: @chapter, group_id: params[:group_id], subject_id: params[:subject_id])
+    response.headers['Cache-Control'] = 'private, no-store'
+    @dashboard = ChapterDashboard.new(chapter: @chapter)
   end
 
   def ask
@@ -28,8 +29,6 @@ class DashboardsController < HtmlController
       return render_report(status: :service_unavailable)
     end
 
-    @year = params[:report_year] if params[:report_year].is_a?(String) && params[:report_year].match?(/\A\d{4}\z/)
-    @subject = params[:report_subject].to_s if @subjects.include?(params[:report_subject])
     @chat_question = TrackerChat::Question.validate_prompt!(params[:chat_question])
     TrackerChat::Summary.ensure_budget!
     question = if @local_preview
@@ -38,11 +37,10 @@ class DashboardsController < HtmlController
                  TrackerChat::Planner.new.interpret(@chat_question)
                end
 
-    options = { question:, organizations: chat_organizations, year: @year, subject: @subject }
+    options = { question:, organizations: chat_organizations }
     options[:student_scope] = policy_scope(Student) if question.individual?
-    report = TrackerChat::Report.new(**options)
-    @summary = TrackerChat::Summary.new.generate(report) if TrackerChat::Presentation.summary_requested?(question)
-    @report = report
+    @report = TrackerChat::Report.new(**options)
+    @answer = TrackerChat::Summary.new.generate(@report)
     render_report
   rescue TrackerChat::Question::Unsupported => error
     @chat_error = error.message
@@ -52,8 +50,6 @@ class DashboardsController < HtmlController
     render_report(status: :too_many_requests)
   rescue TrackerChat::OpenAiClient::Unavailable => error
     @chat_error = error.message
-    @report = report
-    @summary = report&.local_summary
     render_report(status: :service_unavailable)
   rescue TrackerChatBudget::InvalidLimit
     @chat_error = 'The monthly reporting budget is misconfigured.'
@@ -75,9 +71,6 @@ class DashboardsController < HtmlController
     @local_preview = TrackerChat::Summary.local_only?
     @chat_enabled = TrackerChat::Summary.configured? || @local_preview
     @chat_access = policy(:dashboard).ask? && TrackerChat::Workspace.signed_in?(current_user, session)
-    return unless @chat_access && @chat_enabled
-
-    @subjects = TrackerChat::Report.subjects(chat_organizations)
   end
 
   def chat_organizations

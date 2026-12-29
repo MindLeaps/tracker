@@ -6,6 +6,6 @@ class DashboardPolicy < ApplicationPolicy
   alias overview? show?
 
   def ask?
-    user.present? && !user.read_only?
+    user.present? && (user.global_administrator? || user.roles.exists?(name: %w[admin teacher], resource_type: 'Organization'))
   end
 end

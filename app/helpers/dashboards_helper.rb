@@ -1,21 +1,28 @@
 module DashboardsHelper
-  def dashboard_delta(current, previous)
-    change = current - previous
-    t(:dashboard_comparison, previous: previous, change: change.positive? ? "+#{change}" : change.to_s)
+  ANSWER_TAGS = %w[p strong em h3 h4 ul ol li table thead tbody tr th td caption br].freeze
+
+  def tracker_answer(fragment)
+    return if fragment.blank?
+
+    answer = sanitize(fragment, tags: ANSWER_TAGS, attributes: [])
+    answer if strip_tags(answer).present?
   end
 
-  def dashboard_student_name(pattern)
-    "#{pattern[:last_name]}, #{pattern[:first_name]}"
-  end
-
-  def dashboard_date_range(period)
-    "#{l(period.begin, format: :long)} – #{l(period.end, format: :long)}"
-  end
-
-  def dashboard_trend_coordinates(evidence)
-    marks = evidence.pluck(:mark)
-    minimum, maximum = marks.minmax
-    span = [maximum - minimum, 1].max.to_f
-    marks.each_with_index.map { |mark, index| [8 + (index * 42), (32 - ((mark - minimum) / span * 24)).round(1)] }
+  def tracker_chart_data(report)
+    report.rows.group_by do |row|
+      row.values_at('age_band', 'gender').compact.join(' · ').presence || 'Overall'
+    end.transform_values do |rows|
+      if report.question.dimension == 'year'
+        years = rows.pluck('label').uniq.sort
+        series = rows.group_by { |row| row['partition_label'] || row['country'] }.map do |country, values|
+          scores = values.to_h { |row| [row['label'], row['value'].to_f] }
+          { label: country&.titleize || report.metric, data: scores.values_at(*years) }
+        end
+        { labels: years, datasets: series }
+      else
+        labels = rows.map { |row| [row['organization'], report.row_label(row)].compact.join(' · ') }
+        { labels:, datasets: [{ label: report.metric, data: rows.pluck('value').map(&:to_f) }] }
+      end
+    end
   end
 end

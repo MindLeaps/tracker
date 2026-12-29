@@ -41,10 +41,10 @@ RSpec.describe DashboardsController, type: :controller do
     user.update!(preferred_chapter: chapter)
     get :overview
     expect(response).to have_http_status(:ok)
-    expect(response.body).to include("Your week in #{chapter.chapter_name}", 'No repeated declines', 'No active groups')
-    expect(response.body).to have_link('Change working chapter', href: profile_path)
+    expect(response.body).to include("This week in #{chapter.chapter_name}", 'No repeated declines', 'No active groups')
+    expect(response.body).to have_link('Change chapter', href: profile_path)
     expect(response.body).to have_link('Students', href: students_path)
-    expect(response.body).to have_css('script[src*="new_charts"][onload]', visible: :all)
+    expect(response.body).not_to have_css('canvas, select[name="subject_id"]', visible: :all)
   end
 
   it 'rejects a preference after access is revoked' do
@@ -125,9 +125,8 @@ RSpec.describe DashboardsController, type: :controller do
     it 'renders a report with aggregate results and a CSV download' do
       report = instance_double(TrackerChat::Report, title: 'Student improvement over time', subject: nil, year: nil,
                                question: TrackerChat::Question.new(TrackerChat::Question::EXAMPLES.second),
-                               metric: 'Average change (points)', comparison?: false, csv: 'Year,Change',
+                               metric: 'Average change (points)', row_label: '2025 · Rwanda', csv: 'Year,Change',
                                rows: [{ 'label' => '2025', 'country' => 'rwanda', 'value' => 2, 'student_count' => 5 }])
-      allow(report).to receive(:chart_rows).and_return(report.rows)
       allow(TrackerChat::Report).to receive(:new).and_return(report)
       allow(TrackerChat::Summary).to receive(:new).and_return(instance_double(TrackerChat::Summary, generate: 'Scores improved.'))
 
@@ -140,12 +139,13 @@ RSpec.describe DashboardsController, type: :controller do
       prompt = "In 2025, show the country averages.\nUse a detailed summary."
       question = TrackerChat::Question.new(TrackerChat::Question::EXAMPLES.first)
       expect(planner).to receive(:interpret).with(prompt).and_return(question)
-      expect(TrackerChat::Report).to receive(:new).with(question:, organizations: anything, year: nil, subject: nil).and_call_original
+      expect(TrackerChat::Report).to receive(:new).with(question:, organizations: anything).and_call_original
       allow(TrackerChat::Summary).to receive(:new).and_return(instance_double(TrackerChat::Summary, generate: nil))
-      post :ask, session: workspace_session, params: { chat_question: prompt }
+      post :ask, session: workspace_session, params: { chat_question: prompt, report_subject: 'Math', report_year: '2024' }
       expect(response).to have_http_status(:ok)
       expect(response.body).to have_css('[data-tracker-chat-target="loading"][hidden]', visible: :all)
-      expect(response.body).to include('Generating your report', 'OpenAI enabled')
+      expect(response.body).to include('Generating your report')
+      expect(response.body).not_to have_css('[name="report_subject"], [name="report_year"]', visible: :all)
     end
 
     it 'renders a comparison chart with an aggregate age and gender filter' do
@@ -153,15 +153,14 @@ RSpec.describe DashboardsController, type: :controller do
       breakdown = overall.merge('age_band' => '13–15', 'gender' => 'female')
       report = instance_double(TrackerChat::Report, title: 'Top three groups in each country', subject: 'Dance', year: 2025,
                                question: TrackerChat::Question.new(TrackerChat::Question::EXAMPLES.fourth),
-                               metric: 'Average score', comparison?: true, csv: 'Group,Average', rows: [overall, breakdown],
-                               chart_rows: [overall])
+                               metric: 'Average score', row_label: 'Example group', csv: 'Group,Average', rows: [overall, breakdown])
       allow(TrackerChat::Report).to receive(:new).and_return(report)
       allow(TrackerChat::Summary).to receive(:new).and_return(instance_double(TrackerChat::Summary, generate: nil))
 
       post :ask, session: workspace_session, params: { chat_question: TrackerChat::Question::EXAMPLES.fourth }
       expect(response).to have_http_status(:ok)
       expect(response.body).to have_select('Chart breakdown', options: ['Overall', '13–15 · Female'])
-      expect(response.body).to have_css('ul[data-breakdown="13–15 · female"][hidden]', visible: :all)
+      expect(response.body).to have_css('[data-tracker-report-chart-data-value*="13–15 · female"]')
     end
 
     it 'returns a visible report error in the asynchronous response' do
@@ -182,7 +181,7 @@ RSpec.describe DashboardsController, type: :controller do
       row = { 'organization' => organization.organization_name, 'country' => 'rwanda', 'student_id' => student.id,
               'label' => student.proper_name, 'rank' => 1, 'value' => 6, 'assessment_count' => 8 }
       report = instance_double(TrackerChat::Report, title: 'Student rankings by organization', subject: nil, year: nil,
-                               question:, metric: 'Average score', rows: [row], local_summary: 'One local result')
+                               question:, metric: 'Average score', rows: [row])
       expect(TrackerChat::Report).to receive(:new) do |options|
         expect(options[:student_scope]).to include(student)
         expect(options[:student_scope]).not_to include(outside)
@@ -196,29 +195,79 @@ RSpec.describe DashboardsController, type: :controller do
       expect(response.body).not_to include('Download CSV')
     end
 
-    it 'renders only the layout the model selected, without an unnecessary summary call' do
-      prompt = 'Chart the 2025 country averages as columns, followed by a compact table. No text or download.'
-      layout = { 'title' => 'A custom performance report <em>plain</em>', 'csv' => false, 'sections' => [
-        { 'type' => 'column_chart', 'heading' => 'Country comparison', 'label_field' => 'country', 'value_field' => 'value', 'rows' => 'all' },
-        { 'type' => 'table', 'heading' => 'Compact table', 'columns' => [{ 'field' => 'country', 'heading' => 'Location' }, { 'field' => 'value', 'heading' => 'Mean mark' }] }
-      ] }
-      question = TrackerChat::Question.from_plan({ 'status' => 'ready', 'metric' => 'score', 'group_by' => 'country', 'countries' => [],
-                                                  'groups' => [], 'skills' => [], 'subject' => nil, 'start_date' => nil, 'end_date' => nil,
-                                                  'sort' => 'descending', 'limit' => 5, 'breakdown' => 'none', 'summary_style' => 'brief', 'presentation' => layout })
-      allow(planner).to receive(:interpret).with(prompt).and_return(question)
-      report = instance_double(TrackerChat::Report, title: 'Average performance', subject: nil, year: 2025, question:,
-                               metric: 'Average score', rows: [{ 'label' => 'rwanda', 'country' => 'rwanda', 'value' => 5, 'student_count' => 8 }])
-      allow(TrackerChat::Report).to receive(:new).and_return(report)
-      expect(TrackerChat::Summary).not_to receive(:new)
+    it 'answers the country winner prompt through the planner with one anonymous planning call' do
+      request.headers['X-Tracker-Report'] = '1'
+      student = create(:student, organization:)
+      group = create(:group, chapter:)
+      subject = create(:subject, organization:)
+      skill = create(:skill_with_descriptors, organization:, subject:)
+      create(:enrollment, student:, group:, active_since: Date.current - 5)
+      lesson = create(:lesson, group:, subject:, date: Date.current)
+      create(:grade, student:, lesson:, grade_descriptor: skill.grade_descriptors.find_by!(mark: 5))
+      allow(TrackerChat::Planner).to receive(:new).and_call_original
+      client = instance_double(TrackerChat::OpenAiClient)
+      allow(TrackerChat::OpenAiClient).to receive(:new).and_return(client)
+      expect(client).to receive(:complete).once do |input:, schema:, **|
+        expect(JSON.parse(input)['request']).to eq TrackerChat::Question::COUNTRY_RANKING
+        expect(input).not_to include(student.proper_name)
+        expect(schema[:properties].keys.map(&:to_s)).to match_array(schema[:required])
+        { status: 'ready', reason: 'none', group_by: 'student', rank_within: 'country', metric: 'score',
+          additional_metrics: ['lessons'], countries: [], organizations: [], chapters: [], groups: [], skills: [],
+          subject: nil, start_date: nil, end_date: nil, gender: nil, age_band: nil, breakdown: 'none', sort: 'descending',
+          limit: 1, summary_style: 'brief', format_request: 'A list', chart: 'none', csv: true }.to_json
+      end
+      post :ask, session: workspace_session, params: { chat_question: TrackerChat::Question::COUNTRY_RANKING }
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to have_css('th', text: 'Graded lessons')
+      expect(response.body).to have_css('td', text: 'Rwanda')
+      expect(response.body).to have_link(student.proper_name, href: reports_student_path(student))
+      expect(response.body).to have_css('td:nth-last-child(2)', text: '5.00')
+      expect(response.body).to have_css('td:last-child', text: '1')
+      expect(response.body).not_to include('Download CSV')
+    end
 
+    it 'renders formatted answers directly and strips unsafe markup and all attributes' do
+      request.headers['X-Tracker-Report'] = '1'
+      prompt = 'Give me bullets followed by a table for 2025. No download.'
+      plan = { 'status' => 'ready', 'metric' => 'score', 'group_by' => 'country', 'countries' => [],
+               'groups' => [], 'skills' => [], 'subject' => nil, 'start_date' => nil, 'end_date' => nil,
+               'sort' => 'descending', 'limit' => 5, 'breakdown' => 'none', 'summary_style' => 'brief',
+               'format_request' => 'Bullets then a table', 'chart' => 'none', 'csv' => false }
+      question = TrackerChat::Question.from_plan(plan)
+      allow(planner).to receive(:interpret).with(prompt).and_return(question)
+      report = instance_double(TrackerChat::Report, question:, metric: 'Average score', row_label: 'Rwanda',
+                               rows: [{ 'label' => 'rwanda', 'country' => 'rwanda', 'value' => 5, 'student_count' => 8 }])
+      allow(TrackerChat::Report).to receive(:new).and_return(report)
+      client = instance_double(TrackerChat::OpenAiClient)
+      allow(TrackerChat::OpenAiClient).to receive(:new).and_return(client)
+      expect(client).to receive(:complete) do |input:, **|
+        expect(JSON.parse(input)['format_request']).to eq 'Bullets then a table'
+        <<~HTML
+          <h3 onclick="alert(1)">Findings</h3><ul><li><strong>[R1]</strong></li></ul>
+          <table><tr><th>Mean mark</th><td style="display:none">[V1]</td></tr></table>
+          <img src="https://invalid.example/"><script>alert(1)</script><a href="/">link</a>
+        HTML
+      end
       post :ask, session: workspace_session, params: { chat_question: prompt }
       expect(response).to have_http_status(:ok)
-      expect(response.body).to have_css('#report-title', text: 'A custom performance report <em>plain</em>')
-      expect(response.body).not_to include('<em>plain</em>')
-      expect(response.body).to have_css('[data-report-section="column_chart"] + [data-report-section="table"]')
-      expect(response.body).to have_css('th', text: 'Mean mark')
-      expect(response.body).not_to have_css('[data-report-section="summary"]')
+      expect(response.body).to have_css('article h3 + ul li strong', text: 'Rwanda')
+      expect(response.body).to have_css('article ul + table td', text: '5.00')
+      expect(response.body).not_to have_css('article script, article img, article a, [style], [onclick], canvas', visible: :all)
       expect(response.body).not_to include('Download CSV')
+    end
+
+    it 'opens the local figures if formatting fails after a successful query' do
+      request.headers['X-Tracker-Report'] = '1'
+      question = TrackerChat::Question.new(TrackerChat::Question::EXAMPLES.second)
+      report = instance_double(TrackerChat::Report, question:, metric: 'Average change', row_label: '2025 · Rwanda',
+                               title: 'Progress', csv: 'Year,Change', rows: [{ 'label' => '2025', 'value' => 2, 'student_count' => 8 }])
+      allow(TrackerChat::Report).to receive(:new).and_return(report)
+      summary = instance_double(TrackerChat::Summary)
+      allow(TrackerChat::Summary).to receive(:new).and_return(summary)
+      allow(summary).to receive(:generate).and_raise(TrackerChat::OpenAiClient::Unavailable, 'Formatting failed')
+      post :ask, session: workspace_session, params: { chat_question: TrackerChat::Question::EXAMPLES.second }
+      expect(response).to have_http_status(:service_unavailable)
+      expect(response.body).to have_css('details[open] td', text: '2.00')
     end
 
     def workspace_session

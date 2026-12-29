@@ -1,11 +1,98 @@
 <div id="tracker-chat-result" data-tracker-chat-target="result" tabindex="-1" aria-live="polite" class="scroll-mt-6 focus:outline-none">
   <% if @chat_error %>
     <section role="alert" class="mt-7 rounded-2xl border border-amber-300 bg-amber-50 px-6 py-5 text-amber-950 shadow-sm">
-      <h2 class="text-lg font-bold">Report unavailable</h2>
+      <h2 class="text-lg font-bold"><%= @report ? 'Showing report data only' : 'Report unavailable' %></h2>
       <p class="mt-2 text-base leading-6"><%= @chat_error %></p>
     </section>
   <% end %>
   <% if @report %>
-    <%= render 'report_presentation', presentation: TrackerChat::Presentation.new(report: @report, summary: @summary) %>
+    <section class="mt-6 min-w-0 rounded-2xl bg-white p-5 shadow-sm sm:p-8" aria-label="Tracker response">
+      <% if @report.rows.empty? %>
+        <p>No eligible assessments matched this report.</p>
+      <% else %>
+        <% answer = tracker_answer(@answer) %>
+        <% question = @report.question %>
+        <% individual = question.individual? %>
+        <% if answer %>
+          <article class="prose max-w-none overflow-x-auto break-words prose-headings:text-purple-950 prose-th:px-3 prose-td:px-3 prose-tr:even:bg-gray-50"><%= answer %></article>
+        <% else %>
+          <h2 class="text-xl font-bold text-gray-900"><%= @report.title %></h2>
+        <% end %>
+
+        <% if @report.question.chart %>
+          <% chart = tracker_chart_data(@report) %>
+          <figure data-controller="tracker-report-chart" data-tracker-report-chart-type-value="<%= @report.question.chart %>"
+            data-tracker-report-chart-data-value="<%= chart.to_json %>" class="mt-5">
+            <figcaption class="mb-3 font-semibold text-gray-800"><%= @report.metric %></figcaption>
+            <% if chart.size > 1 %>
+              <%= label_tag 'chart-breakdown', 'Chart breakdown', class: 'sr-only' %>
+              <%= select_tag 'chart-breakdown', options_for_select(chart.keys.map { |key| [key.split(' · ').map(&:humanize).join(' · '), key] }),
+                class: 'mb-4 rounded-lg border-gray-300', data: { tracker_report_chart_target: 'filter', action: 'change->tracker-report-chart#render' } %>
+            <% end %>
+            <div hidden data-tracker-report-chart-target="display" class="relative w-full" style="height: <%= @report.question.chart == 'bar_chart' ? [260, chart.values.map { |data| data[:labels].size }.max * 36 + 80].max : 340 %>px">
+              <canvas data-tracker-report-chart-target="canvas" role="img" aria-label="<%= @report.metric %>"></canvas>
+            </div>
+          </figure>
+        <% end %>
+
+        <details class="mt-5" <%= 'open' unless answer %>>
+          <summary class="cursor-pointer font-semibold text-purple-900">Report data</summary>
+          <div class="mt-3 overflow-x-auto">
+            <table class="w-full text-left text-sm">
+              <thead class="bg-gray-50">
+                <tr>
+                  <% if individual %>
+                    <% unless question.rank_within == 'organization' %><th class="p-3">Country</th><% end %>
+                    <th class="p-3">Organization</th>
+                    <% if %w[chapter group].include?(question.rank_within) %><th class="p-3"><%= question.rank_within.capitalize %></th><% end %>
+                  <% end %>
+                  <% if @report.rows.first['rank'] %><th class="p-3">Rank</th><% end %>
+                  <th class="p-3"><%= @report.question.dimension.capitalize %></th>
+                  <% question.display_metrics.each do |name| %>
+                    <th class="p-3 text-right"><%= TrackerChat::Question::METRIC_LABELS.fetch(name) %></th>
+                  <% end %>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-gray-100">
+                <% @report.rows.each do |row| %>
+                  <tr>
+                    <% if individual %>
+                      <% unless question.rank_within == 'organization' %><td class="p-3"><%= row['country']&.titleize || '—' %></td><% end %>
+                      <td class="p-3"><%= row['organization'] %></td>
+                      <% if %w[chapter group].include?(question.rank_within) %><td class="p-3"><%= row['partition_label'] %></td><% end %>
+                    <% end %>
+                    <% if row['rank'] %><td class="p-3"><%= row['rank'] %></td><% end %>
+                    <td class="p-3">
+                      <% if individual %>
+                        <%= link_to row['label'], reports_student_path(row['student_id']), class: 'font-semibold text-purple-800 hover:underline' %>
+                      <% else %>
+                        <%= @report.row_label(row) %>
+                      <% end %>
+                    </td>
+                    <% question.display_metrics.each do |name| %>
+                      <% value = name == question.metric ? row['value'] : row[TrackerChat::Question::FIELDS.fetch(name)] %>
+                      <td class="p-3 text-right font-semibold tabular-nums"><%= TrackerChat::Question::COUNTS.include?(name) ? number_with_delimiter(value) : number_with_precision(value, precision: 2) %></td>
+                    <% end %>
+                  </tr>
+                <% end %>
+              </tbody>
+            </table>
+          </div>
+          <div class="mt-3 text-sm text-gray-600">
+            <% if individual %>
+              <p>Ranked by <%= @report.metric.downcase %> across eligible students<%= " in each #{question.rank_within}" unless question.rank_within == 'overall' %>.</p>
+            <% else %>
+              <p>Small groups and identifying breakdowns are hidden.</p>
+            <% end %>
+            <% if question.metrics.include?('lessons') %><p>Each lesson with at least one grade counts once.</p><% end %>
+            <% if question.metrics.include?('attendance') %><p>Attendance counts a grade as evidence of participation in an enrolled lesson.</p><% end %>
+          </div>
+        </details>
+        <% if @report.question.csv %>
+          <%= tag.a 'Download CSV', href: "data:text/csv;charset=utf-8;base64,#{Base64.strict_encode64(@report.csv)}",
+            download: 'tracker-performance-report.csv', class: 'mt-4 inline-block text-sm font-semibold text-purple-800 underline underline-offset-4' %>
+        <% end %>
+      <% end %>
+    </section>
   <% end %>
 </div>
