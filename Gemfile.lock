@@ -276,7 +276,7 @@ GEM
     newrelic_rpm (10.10.0)
       logger
     nio4r (2.7.5)
-    nokogiri (1.19.8)
+    nokogiri (1.20.0)
       mini_portile2 (~> 2.8.2)
       racc (~> 1.4)
     oauth2 (2.0.25)
@@ -397,7 +397,7 @@ GEM
       zeitwerk (~> 2.6)
     rainbow (3.1.1)
     rake (13.4.2)
-    rbs (4.4.0)
+    rbs (4.4.1)
       logger
       prism (>= 1.6.0)
       tsort
@@ -423,7 +423,7 @@ GEM
     rspec-mocks (3.13.9)
       diff-lcs (>= 1.2.0, < 2.0)
       rspec-support (~> 3.13.0)
-    rspec-rails (8.1.0)
+    rspec-rails (8.1.2)
       actionpack (>= 7.2)
       activesupport (>= 7.2)
       railties (>= 7.2)
@@ -540,7 +540,7 @@ GEM
     xpath (3.2.0)
       nokogiri (~> 1.8)
     yaml (0.4.0)
-    zeitwerk (2.8.3)
+    zeitwerk (2.8.4)
 
 PLATFORMS
   ruby
