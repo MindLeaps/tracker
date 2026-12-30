@@ -167,14 +167,12 @@ RSpec.describe 'Tracker chat reports' do
   it 'ranks students within chapters or groups by growth, lesson count or attendance' do
     leader = assess(rwanda, 'Alpha', [1, 5], count: 1).first
     other = assess(rwanda, 'Beta', [4, 7], count: 1).first
-    %w[group chapter].each do |parent|
-      %w[lessons attendance growth].each do |metric|
-        report = planned_report('metric' => metric, 'additional_metrics' => %w[score marks], 'group_by' => 'student', 'rank_within' => parent)
-        expect(report.rows.pluck('student_id')).to contain_exactly(leader.id, other.id)
-        expect(report.rows.pluck('rank')).to eq [1, 1]
-        expect(report.rows.pluck('partition_label')).to all(be_present)
-        expect(report.rows.pluck('assessment_count')).to eq [2, 2]
-      end
+    %w[group chapter].product(%w[lessons attendance growth]).each do |parent, metric|
+      report = planned_report('metric' => metric, 'additional_metrics' => %w[score marks], 'group_by' => 'student', 'rank_within' => parent)
+      expect(report.rows.pluck('student_id')).to contain_exactly(leader.id, other.id)
+      expect(report.rows.pluck('rank')).to eq [1, 1]
+      expect(report.rows.pluck('partition_label')).to all(be_present)
+      expect(report.rows.pluck('assessment_count')).to eq [2, 2]
     end
   end
 
@@ -228,12 +226,18 @@ RSpec.describe 'Tracker chat reports' do
     TrackerChat::Report.new(question:, organizations:)
   end
 
-  def assess(organization, name, marks, count: 5, year: 2025, skill_name: 'Teamwork', birth_years: [], skill_organization: organization)
+  def assess(organization, name, marks, count: 5, **options)
+    year = options.fetch(:year, 2025)
     group = create(:group, group_name: name, chapter: create(:chapter, organization:))
     subject = create(:subject, organization:, subject_name: 'Dance')
-    skill = create(:skill_with_descriptors, organization: skill_organization, subject:, skill_name:)
+    skill = create(:skill_with_descriptors, organization: options.fetch(:skill_organization, organization), subject:, skill_name: options.fetch(:skill_name, 'Teamwork'))
     lessons = [1, 2].map { |month| create(:lesson, group:, subject:, date: Date.new(year, month, 10)) }
     descriptors = marks.map { |mark| skill.grade_descriptors.find_by!(mark:) }
+    create_students(group, lessons, descriptors, count, options.fetch(:birth_years, []))
+  end
+
+  def create_students(group, lessons, descriptors, count, birth_years)
+    organization = group.chapter.organization
     Array.new(count) do |index|
       birth_year = birth_years.fetch(index, 2011)
       student = create(:student, organization:, dob: Date.new(birth_year, 1, 1), gender: :F)
@@ -248,7 +252,7 @@ RSpec.describe TrackerChat::Summary do
   let(:question) { TrackerChat::Question.new(TrackerChat::Question::EXAMPLES.first) }
   let(:report) do
     instance_double(TrackerChat::Report, question:, metric: 'Average change (points)',
-                    rows: [{ 'label' => 'Private group label', 'value' => 2, 'student_count' => 15 }], row_label: 'Private <em>group</em>')
+                                         rows: [{ 'label' => 'Private group label', 'value' => 2, 'student_count' => 15 }], row_label: 'Private <em>group</em>')
   end
 
   it 'sends only report metadata and aggregate values' do
@@ -336,7 +340,7 @@ RSpec.describe TrackerChat::Planner do
     allow(TrackerChat::OpenAiClient).to receive(:new).and_return(client)
     prompt = "Give me the five strongest skills in Guinea's Dance subject for the first half of 2025.\nUse bullet points."
     expect(client).to receive(:complete).with(instructions: described_class::INSTRUCTIONS, input: anything,
-                                               max_output_tokens: described_class::MAX_OUTPUT_TOKENS, schema: described_class::SCHEMA).and_return(plan.to_json)
+                                              max_output_tokens: described_class::MAX_OUTPUT_TOKENS, schema: described_class::SCHEMA).and_return(plan.to_json)
     question = described_class.new.interpret(prompt)
     expect([question.kind, question.limit, question.summary_style, question.subject]).to eq [:skills, 5, 'bullets', 'dance']
   end

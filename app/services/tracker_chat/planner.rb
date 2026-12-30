@@ -1,33 +1,36 @@
 module TrackerChat
   class Planner
     MAX_OUTPUT_TOKENS = 1400
-    SCHEMA = {
-      type: 'object', additionalProperties: false,
-      properties: {
-        status: { type: 'string', enum: %w[ready unsupported clarify] },
-        reason: { type: 'string', enum: %w[none private_data unsupported_metric unsupported_filter ambiguous other] },
-        metric: { type: 'string', enum: Question::METRICS },
-        group_by: { type: 'string', enum: Question::DIMENSIONS },
-        additional_metrics: { type: 'array', items: { type: 'string', enum: Question::METRICS } },
-        rank_within: { type: 'string', enum: Question::PARTITIONS },
-        chapters: { type: 'array', items: { type: 'string' } },
-        age_band: { type: %w[string null], enum: Question::AGE_BANDS + [nil] },
-        gender: { type: %w[string null], enum: Question::GENDERS + [nil] },
-        countries: { type: 'array', items: { type: 'string' } },
-        organizations: { type: 'array', items: { type: 'string' } },
-        groups: { type: 'array', items: { type: 'string' } },
-        skills: { type: 'array', items: { type: 'string' } },
-        subject: { type: %w[string null] },
-        start_date: { type: %w[string null] }, end_date: { type: %w[string null] },
-        sort: { type: 'string', enum: %w[ascending descending chronological] },
-        limit: { type: 'integer' },
-        breakdown: { type: 'string', enum: %w[none age gender age_gender] },
-        summary_style: { type: 'string', enum: %w[brief detailed bullets] },
-        format_request: { type: %w[string null] },
-        chart: { type: 'string', enum: %w[none bar_chart column_chart line_chart] },
-        csv: { type: 'boolean' }
-      },
-      required: %w[status reason metric additional_metrics group_by rank_within chapters age_band gender countries organizations groups skills subject start_date end_date sort limit breakdown summary_style format_request chart csv]
+    PROPERTIES = {
+      status: { type: 'string', enum: %w[ready unsupported clarify] },
+      reason: { type: 'string', enum: %w[none private_data unsupported_metric unsupported_filter ambiguous other] },
+      metric: { type: 'string', enum: Question::METRICS },
+      group_by: { type: 'string', enum: Question::DIMENSIONS },
+      additional_metrics: { type: 'array', items: { type: 'string', enum: Question::METRICS } },
+      rank_within: { type: 'string', enum: Question::PARTITIONS },
+      chapters: { type: 'array', items: { type: 'string' } },
+      age_band: { type: %w[string null], enum: Question::AGE_BANDS + [nil] },
+      gender: { type: %w[string null], enum: Question::GENDERS + [nil] },
+      countries: { type: 'array', items: { type: 'string' } },
+      organizations: { type: 'array', items: { type: 'string' } },
+      groups: { type: 'array', items: { type: 'string' } },
+      skills: { type: 'array', items: { type: 'string' } },
+      subject: { type: %w[string null] },
+      start_date: { type: %w[string null] }, end_date: { type: %w[string null] },
+      sort: { type: 'string', enum: %w[ascending descending chronological] },
+      limit: { type: 'integer' },
+      breakdown: { type: 'string', enum: %w[none age gender age_gender] },
+      summary_style: { type: 'string', enum: %w[brief detailed bullets] },
+      format_request: { type: %w[string null] },
+      chart: { type: 'string', enum: %w[none bar_chart column_chart line_chart] },
+      csv: { type: 'boolean' }
+    }.freeze
+    SCHEMA = { type: 'object', additionalProperties: false, properties: PROPERTIES, required: PROPERTIES.keys.map(&:to_s) }.freeze
+
+    ERRORS = {
+      'private_data' => 'Ask about performance or student rankings. Personal contact details, credentials, and other private records are unavailable.',
+      'unsupported_metric' => 'This report metric is unavailable. Try scores, improvement, graded lessons, attendance, mark counts or student counts.',
+      'unsupported_filter' => 'This report uses an unavailable filter or breakdown. Try a country, organization, group, skill, subject, or reporting period.'
     }.freeze
 
     INSTRUCTIONS = <<~TEXT.freeze
@@ -69,6 +72,17 @@ module TrackerChat
       Allow CSV by default unless the user declines a download or requests individual student results.
       Populate required fields with harmless defaults for unsupported or clarify responses.
     TEXT
+
+    def self.validate_plan!(plan)
+      unless plan.is_a?(Hash) && plan['status'] == 'ready'
+        reason = plan['reason'] if plan.is_a?(Hash)
+        raise Question::Unsupported, ERRORS.fetch(reason, 'Specify a performance report or student ranking, including the metric and organizations, groups, or countries of interest.')
+      end
+
+      return if (plan.keys - SCHEMA[:required]).empty? && plan.fetch('reason', 'none') == 'none'
+
+      raise Question::Unsupported, 'The report contains an unsupported option.'
+    end
 
     def interpret(prompt)
       prompt = Question.validate_prompt!(prompt)

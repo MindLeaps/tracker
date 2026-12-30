@@ -34,5 +34,14 @@ module Tracker
       request_id: :request_id
     }
     config.log_level = :info
+
+    # Semantic Logger 6's file appender requires File::NOFOLLOW, unavailable on Windows.
+    if Gem.win_platform? && !Rails.env.production?
+      # Windows can reject Sprockets' atomic rename while another request reads the cache.
+      config.assets.configure { |env| env.cache = Sprockets::Cache::MemoryStore.new }
+      config.rails_semantic_logger.appenders do |appenders|
+        appenders.add(io: $stdout, level: Rails.env.test? ? :warn : :info)
+      end
+    end
   end
 end

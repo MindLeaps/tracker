@@ -45,6 +45,18 @@ module TrackerChat
       payload = { model: MODEL, instructions:, input:, store: false, max_output_tokens:,
                   service_tier: 'default', reasoning: { effort: 'none' } }
       payload[:text] = { format: { type: 'json_schema', name: 'tracker_report', strict: true, schema: } } if schema
+      response_text(budgeted_request(payload))
+    rescue KeyError, TypeError, ArgumentError, JSON::ParserError, Net::ProtocolError, SocketError,
+           SystemCallError, IOError, OpenSSL::SSL::SSLError, Timeout::Error => e
+      # Keep the reservation on ambiguous failures; the remote request might already have completed.
+      Rails.logger.warn("Tracker reporting API failure (#{e.class.name})")
+      raise Unavailable, 'The OpenAI request could not be completed. Please try again.'
+    end
+
+    private
+
+    def budgeted_request(payload)
+      max_output_tokens = payload.fetch(:max_output_tokens)
       # The serialized request size plus framing headroom conservatively bounds short text and schema input.
       maximum_input = JSON.generate(payload).bytesize + FRAMING_TOKENS
       reserved = self.class.reservation_cost(maximum_input, max_output_tokens)
@@ -52,6 +64,13 @@ module TrackerChat
 
       response = request(payload)
       settle_usage(budget, reserved, response.fetch('usage'), maximum_input, max_output_tokens)
+      response
+    rescue Rejected
+      budget.settle!(reserved, 0)
+      raise
+    end
+
+    def response_text(response)
       raise Unavailable, 'OpenAI did not complete the request.' unless response['status'] == 'completed'
 
       text = response.fetch('output').select { |item| item['type'] == 'message' }.flat_map do |item|
@@ -60,17 +79,7 @@ module TrackerChat
       raise Unavailable, 'OpenAI returned no report content.' if text.blank?
 
       text
-    rescue Rejected
-      budget.settle!(reserved, 0)
-      raise
-    rescue KeyError, TypeError, ArgumentError, JSON::ParserError, Net::ProtocolError, SocketError,
-           SystemCallError, IOError, OpenSSL::SSL::SSLError, Timeout::Error => error
-      # Keep the reservation on ambiguous failures; the remote request might already have completed.
-      Rails.logger.warn("Tracker reporting API failure (#{error.class.name})")
-      raise Unavailable, 'The OpenAI request could not be completed. Please try again.'
     end
-
-    private
 
     def settle_usage(budget, reserved, usage, maximum_input, maximum_output)
       input = usage.fetch('input_tokens')
@@ -80,7 +89,7 @@ module TrackerChat
         raise Unavailable, 'OpenAI reported unexpected usage.'
       end
 
-      budget.settle!(reserved, input * INPUT_RATE + output * OUTPUT_RATE)
+      budget.settle!(reserved, (input * INPUT_RATE) + (output * OUTPUT_RATE))
     end
 
     def request(payload)
@@ -88,28 +97,33 @@ module TrackerChat
       request['Authorization'] = "Bearer #{ENV.fetch('OPENAI_API_KEY').strip}"
       request['Content-Type'] = 'application/json'
       request.body = JSON.generate(payload)
+      response = connection.request(request)
+      handle_failure(response) unless response.is_a?(Net::HTTPSuccess)
+
+      JSON.parse(response.body)
+    end
+
+    def connection
       http = Net::HTTP.new(ENDPOINT.host, ENDPOINT.port)
       http.use_ssl = true
       http.open_timeout = 5
       http.read_timeout = 30
       http.write_timeout = 5
       http.max_retries = 0
-      response = http.request(request)
-      unless response.is_a?(Net::HTTPSuccess)
-        error = provider_error(response)
-        code = error['code']
-        if REJECTION_MESSAGES.key?(code) && %w[401 403 404 429].include?(response.code)
-          Rails.logger.warn("Tracker reporting API rejected the request (#{response.code}, #{code})")
-          raise Rejected, REJECTION_MESSAGES.fetch(code)
-        end
-        if response.code == '429' && error['type'] == 'insufficient_quota'
-          raise Rejected, REJECTION_MESSAGES.fetch('insufficient_quota')
-        end
-        Rails.logger.warn("Tracker reporting API returned HTTP #{response.code}")
-        raise Unavailable, FAILURE_MESSAGES.fetch(response.code, 'The OpenAI service could not complete this request.')
+      http
+    end
+
+    def handle_failure(response)
+      error = provider_error(response)
+      code = error['code']
+      code = 'insufficient_quota' if response.code == '429' && error['type'] == 'insufficient_quota' && !REJECTION_MESSAGES.key?(code)
+      if REJECTION_MESSAGES.key?(code) && %w[401 403 404 429].include?(response.code)
+        Rails.logger.warn("Tracker reporting API rejected the request (#{response.code}, #{code})")
+        raise Rejected, REJECTION_MESSAGES.fetch(code)
       end
 
-      JSON.parse(response.body)
+      Rails.logger.warn("Tracker reporting API returned HTTP #{response.code}")
+      raise Unavailable, FAILURE_MESSAGES.fetch(response.code, 'The OpenAI service could not complete this request.')
     end
 
     def provider_error(response)

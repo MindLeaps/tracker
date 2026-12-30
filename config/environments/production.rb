@@ -55,14 +55,9 @@ Rails.application.configure do
   # Skip http-to-https redirect for the default health check endpoint.
   # config.ssl_options = { redirect: { exclude: ->(request) { request.path == "/up" } } }
 
-  # Log to STDOUT by default
-  # config.logger = ActiveSupport::Logger.new($stdout)
-  #                                      .tap  { |logger| logger.formatter = Logger::Formatter.new }
-  #                                      .then { |logger| ActiveSupport::TaggedLogging.new(logger) }
-  config.log_formatter = Logger::Formatter.new
-
-  config.rails_semantic_logger.add_file_appender = false
-  config.semantic_logger.add_appender(io: $stdout, level: config.log_level, formatter: JsonLimitBacktrace.new)
+  config.rails_semantic_logger.appenders do |appenders|
+    appenders.add(io: $stdout, formatter: JsonLimitBacktrace.new)
+  end
 
   # Prepend all log lines with the following tags.
   config.log_tags = [:request_id]

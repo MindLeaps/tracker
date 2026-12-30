@@ -8,9 +8,7 @@ module Users
 
       if @user.persisted?
         session.delete(TrackerChat::Workspace::SESSION_KEY)
-        if TrackerChat::Workspace.verified?(auth)
-          session[TrackerChat::Workspace::SESSION_KEY] = [@user.id, @user.uid, TrackerChat::Workspace.domain]
-        end
+        session[TrackerChat::Workspace::SESSION_KEY] = [@user.id, @user.uid, TrackerChat::Workspace.domain] if TrackerChat::Workspace.verified?(auth)
         sign_in_and_redirect @user, event: :authentication
         set_flash_message(:notice, :success, kind: '  Google') if is_navigational_format?
       else

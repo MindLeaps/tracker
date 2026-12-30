@@ -36,38 +36,49 @@ module TrackerChat
     end
 
     def generate(report)
-      question = report.question
-      return if question.individual? || self.class.local_only? || report.rows.empty? || report.rows.size > MAX_ROWS
+      return if report.question.individual? || self.class.local_only? || !report.rows.size.between?(1, MAX_ROWS)
 
-      rows = report.rows
-      countries = rows.pluck('country').uniq
-      input = JSON.generate(report_type: question.kind, dimension: question.dimension, metric: report.metric,
-                            metrics: question.metrics, rank_within: question.rank_within, style: question.summary_style, format_request: question.format_request,
-                            rows: rows.map.with_index(1) do |row, index|
-        data = { label: "[R#{index}]", value: row.fetch('value').to_f, country: countries.index(row['country']) + 1 }
-        data[:year] = row['label'].to_i if question.dimension == 'year'
-        question.metrics.drop(1).each do |name|
-          data[name] = row.fetch(Question::FIELDS.fetch(name)).to_f
-        end
-        data.merge(row.slice('age_band', 'gender', 'rank').compact)
-      end)
-      answer = OpenAiClient.new.complete(instructions: INSTRUCTIONS, input:, max_output_tokens: MAX_OUTPUT_TOKENS)
-      # Labels are local text. The view also sanitizes the entire fragment before display.
+      answer = OpenAiClient.new.complete(instructions: INSTRUCTIONS, input: summary_input(report), max_output_tokens: MAX_OUTPUT_TOKENS)
+      resolve_references(answer, report)
+    end
+
+    private
+
+    def summary_input(report)
+      question = report.question
+      countries = report.rows.pluck('country').uniq
+      rows = report.rows.map.with_index(1) do |row, index|
+        anonymous_row(question, row, index, countries.index(row['country']) + 1)
+      end
+      JSON.generate(report_type: question.kind, dimension: question.dimension, metric: report.metric, metrics: question.metrics,
+                    rank_within: question.rank_within, style: question.summary_style, format_request: question.format_request, rows:)
+    end
+
+    def anonymous_row(question, row, index, country)
+      data = { label: "[R#{index}]", value: row.fetch('value').to_f, country: }
+      data[:year] = row['label'].to_i if question.dimension == 'year'
+      question.metrics.drop(1).each { |name| data[name] = row.fetch(Question::FIELDS.fetch(name)).to_f }
+      data.merge(row.slice('age_band', 'gender', 'rank').compact)
+    end
+
+    def resolve_references(answer, report)
       answer.gsub(/\[([RVNSGLMA])(\d+)\]/) do
         field, index = Regexp.last_match.captures
-        return unless index.to_i.between?(1, rows.size)
+        return unless index.to_i.between?(1, report.rows.size)
 
-        row = rows[index.to_i - 1]
-        case field
-        when 'R' then ERB::Util.html_escape(report.row_label(row))
-        else
-          name = field == 'V' ? question.metric : REFERENCES.fetch(field)
-          return unless question.display_metrics.include?(name)
+        row = report.rows[index.to_i - 1]
+        next ERB::Util.html_escape(report.row_label(row)) if field == 'R'
 
-          value = name == question.metric ? row.fetch('value') : row.fetch(Question::FIELDS.fetch(name))
-          Question::COUNTS.include?(name) ? value.to_s : format('%.2f', value)
-        end
+        name = field == 'V' ? report.question.metric : REFERENCES.fetch(field)
+        return unless report.question.display_metrics.include?(name)
+
+        metric_value(report.question, row, name)
       end
+    end
+
+    def metric_value(question, row, name)
+      value = name == question.metric ? row.fetch('value') : row.fetch(Question::FIELDS.fetch(name))
+      Question::COUNTS.include?(name) ? value.to_s : format('%.2f', value)
     end
   end
 end

@@ -20,43 +20,45 @@ class DashboardsController < HtmlController
   def ask
     authorize :dashboard, :show?
     prepare_chat
-    unless @chat_access
-      @chat_error = 'Sign in with an authorized MindLeaps staff account to run reports.'
-      return render_report(status: :forbidden)
-    end
-    unless @chat_enabled
-      @chat_error = 'Reporting chat is currently unavailable.'
-      return render_report(status: :service_unavailable)
-    end
+    return report_error('Sign in with an authorized MindLeaps staff account to run reports.', :forbidden) unless @chat_access
+    return report_error('Reporting chat is currently unavailable.', :service_unavailable) unless @chat_enabled
 
-    @chat_question = TrackerChat::Question.validate_prompt!(params[:chat_question])
-    TrackerChat::Summary.ensure_budget!
-    question = if @local_preview
-                 TrackerChat::Question.new(@chat_question)
-               else
-                 TrackerChat::Planner.new.interpret(@chat_question)
-               end
-
-    options = { question:, organizations: chat_organizations }
-    options[:student_scope] = policy_scope(Student) if question.individual?
-    @report = TrackerChat::Report.new(**options)
+    @report = build_report
     @answer = TrackerChat::Summary.new.generate(@report)
     render_report
-  rescue TrackerChat::Question::Unsupported => error
-    @chat_error = error.message
-    render_report(status: :unprocessable_content)
-  rescue TrackerChatBudget::Exhausted
-    @chat_error = 'The chatbot has reached its monthly spending threshold. It will reopen at the start of the next UTC month.'
-    render_report(status: :too_many_requests)
-  rescue TrackerChat::OpenAiClient::Unavailable => error
-    @chat_error = error.message
-    render_report(status: :service_unavailable)
-  rescue TrackerChatBudget::InvalidLimit
-    @chat_error = 'The monthly reporting budget is misconfigured.'
-    render_report(status: :service_unavailable)
+  end
+
+  rescue_from TrackerChat::Question::Unsupported do |e|
+    report_error(e.message, :unprocessable_content)
+  end
+
+  rescue_from TrackerChat::OpenAiClient::Unavailable do |e|
+    report_error(e.message, :service_unavailable)
+  end
+
+  rescue_from TrackerChatBudget::Exhausted do
+    report_error('The chatbot has reached its monthly spending threshold. It will reopen at the start of the next UTC month.', :too_many_requests)
+  end
+
+  rescue_from TrackerChatBudget::InvalidLimit do
+    report_error('The monthly reporting budget is misconfigured.', :service_unavailable)
   end
 
   private
+
+  def build_report
+    @chat_question = TrackerChat::Question.validate_prompt!(params[:chat_question])
+    TrackerChat::Summary.ensure_budget!
+    question = @local_preview ? TrackerChat::Question.new(@chat_question) : TrackerChat::Planner.new.interpret(@chat_question)
+    options = { question:, organizations: chat_organizations }
+    options[:student_scope] = policy_scope(Student) if question.individual?
+    TrackerChat::Report.new(**options)
+  end
+
+  def report_error(message, status)
+    @chat_error = message
+    render_report(status:)
+  end
 
   def render_report(status: :ok)
     if request.headers['X-Tracker-Report'] == '1'

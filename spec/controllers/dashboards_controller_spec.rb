@@ -123,10 +123,10 @@ RSpec.describe DashboardsController, type: :controller do
     end
 
     it 'renders a report with aggregate results and a CSV download' do
-      report = instance_double(TrackerChat::Report, title: 'Student improvement over time', subject: nil, year: nil,
-                               question: TrackerChat::Question.new(TrackerChat::Question::EXAMPLES.second),
-                               metric: 'Average change (points)', row_label: '2025 · Rwanda', csv: 'Year,Change',
-                               rows: [{ 'label' => '2025', 'country' => 'rwanda', 'value' => 2, 'student_count' => 5 }])
+      report = instance_double(TrackerChat::Report, title: 'Student improvement over time',
+                                                    question: TrackerChat::Question.new(TrackerChat::Question::EXAMPLES.second),
+                                                    metric: 'Average change (points)', row_label: '2025 · Rwanda', csv: 'Year,Change',
+                                                    rows: [{ 'label' => '2025', 'country' => 'rwanda', 'value' => 2, 'student_count' => 5 }])
       allow(TrackerChat::Report).to receive(:new).and_return(report)
       allow(TrackerChat::Summary).to receive(:new).and_return(instance_double(TrackerChat::Summary, generate: 'Scores improved.'))
 
@@ -151,9 +151,9 @@ RSpec.describe DashboardsController, type: :controller do
     it 'renders a comparison chart with an aggregate age and gender filter' do
       overall = { 'label' => 'Example group', 'country' => 'rwanda', 'rank' => 1, 'value' => 4, 'student_count' => 5 }
       breakdown = overall.merge('age_band' => '13–15', 'gender' => 'female')
-      report = instance_double(TrackerChat::Report, title: 'Top three groups in each country', subject: 'Dance', year: 2025,
-                               question: TrackerChat::Question.new(TrackerChat::Question::EXAMPLES.fourth),
-                               metric: 'Average score', row_label: 'Example group', csv: 'Group,Average', rows: [overall, breakdown])
+      report = instance_double(TrackerChat::Report, title: 'Top three groups in each country',
+                                                    question: TrackerChat::Question.new(TrackerChat::Question::EXAMPLES.fourth),
+                                                    metric: 'Average score', row_label: 'Example group', csv: 'Group,Average', rows: [overall, breakdown])
       allow(TrackerChat::Report).to receive(:new).and_return(report)
       allow(TrackerChat::Summary).to receive(:new).and_return(instance_double(TrackerChat::Summary, generate: nil))
 
@@ -180,8 +180,8 @@ RSpec.describe DashboardsController, type: :controller do
       question = TrackerChat::Question.new(TrackerChat::Question::EXAMPLES.last)
       row = { 'organization' => organization.organization_name, 'country' => 'rwanda', 'student_id' => student.id,
               'label' => student.proper_name, 'rank' => 1, 'value' => 6, 'assessment_count' => 8 }
-      report = instance_double(TrackerChat::Report, title: 'Student rankings by organization', subject: nil, year: nil,
-                               question:, metric: 'Average score', rows: [row])
+      report = instance_double(TrackerChat::Report, title: 'Student rankings by organization',
+                                                    question:, metric: 'Average score', rows: [row])
       expect(TrackerChat::Report).to receive(:new) do |options|
         expect(options[:student_scope]).to include(student)
         expect(options[:student_scope]).not_to include(outside)
@@ -236,7 +236,7 @@ RSpec.describe DashboardsController, type: :controller do
       question = TrackerChat::Question.from_plan(plan)
       allow(planner).to receive(:interpret).with(prompt).and_return(question)
       report = instance_double(TrackerChat::Report, question:, metric: 'Average score', row_label: 'Rwanda',
-                               rows: [{ 'label' => 'rwanda', 'country' => 'rwanda', 'value' => 5, 'student_count' => 8 }])
+                                                    rows: [{ 'label' => 'rwanda', 'country' => 'rwanda', 'value' => 5, 'student_count' => 8 }])
       allow(TrackerChat::Report).to receive(:new).and_return(report)
       client = instance_double(TrackerChat::OpenAiClient)
       allow(TrackerChat::OpenAiClient).to receive(:new).and_return(client)
@@ -260,7 +260,7 @@ RSpec.describe DashboardsController, type: :controller do
       request.headers['X-Tracker-Report'] = '1'
       question = TrackerChat::Question.new(TrackerChat::Question::EXAMPLES.second)
       report = instance_double(TrackerChat::Report, question:, metric: 'Average change', row_label: '2025 · Rwanda',
-                               title: 'Progress', csv: 'Year,Change', rows: [{ 'label' => '2025', 'value' => 2, 'student_count' => 8 }])
+                                                    title: 'Progress', csv: 'Year,Change', rows: [{ 'label' => '2025', 'value' => 2, 'student_count' => 8 }])
       allow(TrackerChat::Report).to receive(:new).and_return(report)
       summary = instance_double(TrackerChat::Summary)
       allow(TrackerChat::Summary).to receive(:new).and_return(summary)
