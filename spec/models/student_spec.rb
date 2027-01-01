@@ -266,6 +266,11 @@ RSpec.describe Student, type: :model do
       it 'returns the first lesson a student had grades on before their enrollment' do
         expect(@student.first_graded_lesson_before_enrollment_in_group(@group)).to eq @first_lesson
       end
+
+      it 'returns nil if an enrollment for the group does not exist' do
+        other_group = create :group
+        expect(@student.first_graded_lesson_before_enrollment_in_group(other_group)).to be nil
+      end
     end
 
     describe '#first_graded_lesson_after_enrollment_in_group' do
@@ -291,6 +296,11 @@ RSpec.describe Student, type: :model do
 
       it 'returns the first lesson a student had grades on after their enrollment' do
         expect(@other_student.first_graded_lesson_after_enrollment_in_group(@group)).to eq @first_lesson
+      end
+
+      it 'returns nil if an enrollment for the group does not exist' do
+        other_group = create :group
+        expect(@student.first_graded_lesson_after_enrollment_in_group(other_group)).to be nil
       end
     end
   end
