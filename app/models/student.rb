@@ -102,6 +102,8 @@ class Student < ApplicationRecord
 
   def first_graded_lesson_before_enrollment_in_group(group)
     latest = latest_enrollment_for_group(group)
+    return if latest.nil?
+
     prev = enrollments.where(group: group, active_since: ...latest.active_since).order(active_since: :desc).first
     Lesson
       .joins(:grades)
@@ -113,7 +115,7 @@ class Student < ApplicationRecord
 
   def first_graded_lesson_after_enrollment_in_group(group)
     latest = latest_enrollment_for_group(group)
-    return if latest.inactive_since.blank?
+    return if latest.nil? || latest.inactive_since.blank?
 
     Lesson
       .joins(:grades)
